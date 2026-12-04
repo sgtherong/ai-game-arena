@@ -308,7 +308,7 @@ let previousRender111=render;render=function(){previousRender111();let host=$('a
 
 let detailId112=null,initialDetail112=new URLSearchParams(location.search).get('detail'),detailGeneration112=0;
 function detailButton112(label,fn,primary=false){let b=document.createElement('button');b.type='button';b.textContent=label;if(primary)b.className='primary';b.onclick=fn;return b}
-function detailUrl112(id){let u=new URL(location.href);u.searchParams.delete('game');if(id)u.searchParams.set('detail',id);else u.searchParams.delete('detail');u.hash='';return u}
+function detailUrl112(id){let u=new URL(location.href);u.searchParams.delete('game');u.searchParams.delete('creator');if(id)u.searchParams.set('detail',id);else u.searchParams.delete('detail');u.hash='';return u}
 function openDetail112(id){if(typeof id!=='string'||id.length>100)return;detailId112=id;workspace8='portal';history.pushState({gameDetail:id},'',detailUrl112(id));go('detail');window.scrollTo(0,0)}
 function detailPanel112(host,title){let panel=document.createElement('section');panel.className='panel detail-panel112';let h=document.createElement('h2');h.textContent=title;panel.append(h);host.append(panel);return panel}
 function detailMetric112(host,title,value,note){let d=document.createElement('div');d.className='detail-metric112';let a=document.createElement('span');a.textContent=title;let b=document.createElement('strong');b.textContent=value??'—';let c=document.createElement('small');c.textContent=note;d.append(a,b,c);host.append(d);return b}
@@ -342,7 +342,7 @@ let previousRender112=render;render=function(){
  previousRender112();let host=$('app');host?.classList.toggle('detail-view112',workspace8==='portal'&&view==='detail');
  if(workspace8==='portal'&&view==='detail'){renderDetail112().catch(fail)}else{detailGeneration112++;if(new URLSearchParams(location.search).has('detail'))history.replaceState({},'',detailUrl112(null))}
 };
-window.addEventListener('popstate',()=>{let id=new URLSearchParams(location.search).get('detail');if(id){detailId112=id;workspace8='portal';go('detail')}else if(view==='detail'){workspace8='portal';go('games')}});
+window.addEventListener('popstate',()=>{if(new URLSearchParams(location.search).has('creator'))return;let id=new URLSearchParams(location.search).get('detail');if(id){detailId112=id;workspace8='portal';go('detail')}else if(view==='detail'){workspace8='portal';go('games')}});
 
 
 function growthEl114(tag,text,cls){let x=document.createElement(tag);if(text!=null)x.textContent=text;if(cls)x.className=cls;return x}
@@ -476,13 +476,14 @@ async function creatorModeration116(host){
 let previousRender116=render;render=function(){
  if(initialCreator116!==null){creatorSlug116=initialCreator116;initialCreator116=null;initialDetail112=null;workspace8='portal';view='creatorprofile'}
  previousRender116();let host=$('app');if(view==='creatorprofile'&&workspace8==='portal'){creatorProfile116(host);return}
- if(new URLSearchParams(location.search).has('creator'))history.replaceState({},'',creatorUrl116(null));
+ if(new URLSearchParams(location.search).has('creator')){let u=new URL(location.href);u.searchParams.delete('creator');history.replaceState({},'',u)}
  if(view==='creators'&&workspace8==='portal'){creators116(host);return}
  if(view==='creatorsettings'&&workspace8==='studio'){creatorSettings116(host);return}
  if(view==='creatormoderation'&&workspace8==='admin'){creatorModeration116(host);return}
  creatorGen116++;
+ if(view==='collection'&&account&&online){let gen=creatorGen116;rpc('creator_following116').then(rows=>{if(gen!==creatorGen116||view!=='collection'||!Array.isArray(rows)||!rows.length)return;let p=growthPanel114(host,t('Public portfolios you follow','팔로우한 공개 포트폴리오'));for(let c of rows){let r=growthEl114('p',null);r.append(creatorLink116(c.slug,c.display_name));p.append(r)}}).catch(()=>{})}
  if(view==='home'&&workspace8==='portal'){let p=growthEl114('section',null,'growth-banner114 creator-banner116'),copy=growthEl114('div',null);copy.append(growthEl114('span','CREATOR DISCOVERY','tag'),growthEl114('h2',t('Meet the creators behind the games','게임을 만드는 창작자를 만나세요')),growthEl114('p',t('Explore opt-in portfolios and follow your favorite creators.','공개 포트폴리오를 둘러보고 좋아하는 개발자를 팔로우하세요.')));p.append(copy,detailButton112(t('Explore creators','개발자 탐색'),()=>{workspace8='portal';go('creators')},true));let a=host.querySelector('.growth-banner114')||host.querySelector('#cards');if(a)a.after(p)}
 };
-window.addEventListener('popstate',()=>{let slug=new URLSearchParams(location.search).get('creator');if(slug){creatorSlug116=slug;workspace8='portal';go('creatorprofile')}else if(view==='creatorprofile'){workspace8='portal';go('creators')}});
+window.addEventListener('popstate',()=>{if(new URLSearchParams(location.search).has('detail'))return;let slug=new URLSearchParams(location.search).get('creator');if(slug){creatorSlug116=slug;workspace8='portal';go('creatorprofile')}else if(view==='creatorprofile'){workspace8='portal';go('creators')}});
 
 if(!online)render();</script></html>
