@@ -1,0 +1,27 @@
+name: Infrastructure deployment QA
+on:
+  push:
+    branches: [feature/v1.1.8-infrastructure-deployment]
+  pull_request:
+    paths: ['infrastructure/**', '.github/workflows/infrastructure.yml', 'tests/infrastructure.sh']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: infra-qa-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  isolated-deployment:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Syntax and test image
+        run: |
+          python3 -m py_compile infrastructure/deploy.py
+          bash -n tests/infrastructure.sh
+          docker pull nginx:1.28-alpine
+      - name: Disposable local deployment and rollback
+        run: bash tests/infrastructure.sh

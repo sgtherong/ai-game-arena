@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Local-only immutable static release manager. No live database, SSH or firewall operations."""
-import argparse, hashlib, json, os, pathlib, re, shutil, subprocess, tempfile, time, urllib.request, urllib.error, fcntl
+import argparse, hashlib, json, os, pathlib, re, shutil, subprocess, tempfile, time, urllib.request, urllib.error, fcntl, socket
 from datetime import datetime, timezone
 P = pathlib.Path
 FILES = (
@@ -40,7 +40,7 @@ def manifest(directory):
     result = {}
     for p in sorted(directory.rglob("*")):
         if p.is_symlink(): raise ValueError("Symlink in release: " + str(p))
-        if p.is_file() and p.name != "manifest.json":
+        if p.is_file() and p != directory / "manifest.json":
             result[p.relative_to(directory).as_posix()] = hashfile(p)
     return result
 def verify(directory):
@@ -51,7 +51,7 @@ def verify(directory):
     meta = read(directory / "deployment.json")
     if not SHA.fullmatch(meta["commit"]) or not DIGEST.fullmatch(meta["image"]):
         raise ValueError("Invalid release metadata")
-    if meta["mode"] != "offline-preview": raise ValueError("Production disabled")
+    if meta["mode"] != "offline-preview" or meta["production_enabled"] is not False: raise ValueError("Production disabled")
     return meta
 def prepare(repo, root, commit, image):
     if not SHA.fullmatch(commit) or not DIGEST.fullmatch(image):
@@ -115,6 +115,8 @@ def health(directory):
         if status == "healthy": break
         time.sleep(2)
     else: raise RuntimeError("Container not healthy")
+    if hashlib.sha256(get("")).hexdigest() != hashfile(directory / "web/index.html"):
+        raise RuntimeError("Root HTTP checksum mismatch")
     for p in (directory / "web").rglob("*"):
         if p.is_file() and hashlib.sha256(get(p.relative_to(directory / "web").as_posix())).hexdigest() != hashfile(p):
             raise RuntimeError("HTTP checksum mismatch: " + str(p))
@@ -129,6 +131,10 @@ def log(root, event, **fields):
 def activate(root, target, state):
     preflight(target)
     old = P(state["current"]) if state.get("current") else None
+    if not old:
+        existing = run("docker","--context","default","ps","-aq","--filter","label=com.docker.compose.project="+PROJECT,capture=True).strip()
+        if existing: raise RuntimeError("Candidate project already exists without local state")
+        with socket.socket() as sock: sock.bind(("127.0.0.1",PORT))
     if old:
         try: health(old)
         except Exception as e: log(root,"pre_health_failed",error=str(e))
