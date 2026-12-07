@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+"""Local-only immutable static release manager. No live database, SSH or firewall operations."""
+import argparse, hashlib, json, os, pathlib, re, shutil, subprocess, tempfile, time, urllib.request, urllib.error, fcntl
+from datetime import datetime, timezone
+P = pathlib.Path
+FILES = (
+    "index.html", "config.js", "arena-sdk.js", "sitemap.xml",
+    "assets/gamenovent-logo.svg", "assets/gamenovent-mark.svg",
+    "games/neon/index.html", "games/orbit/index.html", "games/tiles/index.html",
+    "games/skyline-courier/index.html", "policies/privacy.html", "policies/submissions.html",
+    "policies/terms.html", "practice/index.html", "practice/lab.css", "practice/lab.js",
+)
+OFFLINE = b"window.ARENA_CONFIG = {}; // Infrastructure preview: no Supabase connection.\n"
+PROJECT = "agn-infra-preview"
+PORT = 18082
+DIGEST = re.compile(r"(?:docker\.io/library/)?nginx(?:\:[\w.-]+)?@sha256:[a-f0-9]{64}\Z")
+SHA = re.compile(r"[a-f0-9]{40}\Z")
+def run(*args, env=None, capture=False):
+    return subprocess.run(args, check=True, env=env, stdout=subprocess.PIPE if capture else None).stdout
+def git(repo, *args):
+    return run("git", "-C", str(repo), *args, capture=True)
+def blob(repo, commit, name):
+    entry = git(repo, "ls-tree", commit, "--", name).decode().strip()
+    if not entry.startswith(("100644 blob ", "100755 blob ")) or entry.split("\t")[-1] != name:
+        raise ValueError("Not a regular tracked file: " + name)
+    return git(repo, "show", commit + ":" + name)
+def hashfile(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+def dump(path, data):
+    fd, tmp = tempfile.mkstemp(dir=path.parent)
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(data, f, indent=2, sort_keys=True); f.write("\n"); f.flush(); os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp): os.unlink(tmp)
+def read(path):
+    return json.loads(path.read_text())
+def manifest(directory):
+    result = {}
+    for p in sorted(directory.rglob("*")):
+        if p.is_symlink(): raise ValueError("Symlink in release: " + str(p))
+        if p.is_file() and p.name != "manifest.json":
+            result[p.relative_to(directory).as_posix()] = hashfile(p)
+    return result
+def verify(directory):
+    if manifest(directory) != read(directory / "manifest.json"):
+        raise ValueError("Release checksum or file inventory mismatch")
+    if (directory / "web/config.js").read_bytes() != OFFLINE:
+        raise ValueError("Live config prohibited")
+    meta = read(directory / "deployment.json")
+    if not SHA.fullmatch(meta["commit"]) or not DIGEST.fullmatch(meta["image"]):
+        raise ValueError("Invalid release metadata")
+    if meta["mode"] != "offline-preview": raise ValueError("Production disabled")
+    return meta
+def prepare(repo, root, commit, image):
+    if not SHA.fullmatch(commit) or not DIGEST.fullmatch(image):
+        raise ValueError("Full Git SHA and nginx digest required")
+    if git(repo, "rev-parse", "--verify", commit+"^{commit}").decode().strip() != commit:
+        raise ValueError("Commit mismatch")
+    release = root / "releases" / (commit + "-" + image.split(":")[-1])
+    if release.exists():
+        verify(release)
+        return release
+    if shutil.disk_usage(root).free < 2*1024**3:
+        raise ValueError("Less than 2 GiB free; deployment refused")
+    temp = P(tempfile.mkdtemp(prefix=".build-", dir=root / "releases"))
+    try:
+        for name in FILES:
+            data = blob(repo, commit, name)
+            path = temp / "web" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(OFFLINE if name == "config.js" else data)
+        for name in ("compose.yaml", "nginx.conf", "release.json"):
+            (temp / name).write_bytes(blob(repo, commit, "infrastructure/" + name))
+        version = read(temp / "release.json")
+        if version["mode"] != "offline-preview" or version["production_enabled"] is not False:
+            raise ValueError("Only offline releases permitted")
+        meta = dict(version, commit=commit, image=image)
+        dump(temp / "deployment.json", meta)
+        (temp / "web/healthz").write_bytes(b"ok\n")
+        (temp / "web/release.json").write_text(json.dumps({"infrastructure_version":version["infrastructure_version"],"commit":commit,"mode":"offline-preview"})+"\n")
+        dump(temp / "manifest.json", manifest(temp))
+        for p in temp.rglob("*"):
+            p.chmod(0o755 if p.is_dir() else 0o644)
+        temp.chmod(0o755)
+        verify(temp)
+        temp.rename(release)
+        return release
+    finally:
+        if temp.exists(): shutil.rmtree(temp)
+def compose(directory, *args, capture=False):
+    meta = verify(directory)
+    env = dict(os.environ, AGN_IMAGE=meta["image"], AGN_PORT=str(PORT))
+    # Do not inherit alternate Docker daemon or Compose settings from shell.
+    for key in tuple(env):
+        if key.startswith("COMPOSE_") or key in ("DOCKER_HOST","DOCKER_CONTEXT"): env.pop(key)
+    return run("docker", "--context", "default", "compose", "--env-file", "/dev/null", "-p", PROJECT, "-f", str(directory / "compose.yaml"), *args, env=env, capture=capture)
+def preflight(directory):
+    meta = verify(directory)
+    run("docker", "--context", "default", "image", "inspect", meta["image"], capture=True)
+    compose(directory, "config", "--quiet")
+def get(path):
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open("http://127.0.0.1:" + str(PORT) + "/" + path, timeout=3) as r:
+        if r.status != 200: raise RuntimeError("Unexpected HTTP status")
+        return r.read()
+def health(directory):
+    verify(directory)
+    cid = compose(directory, "ps", "-q", "web", capture=True).decode().strip()
+    if not cid: raise RuntimeError("Container not found")
+    deadline = time.monotonic()+75
+    while time.monotonic() < deadline:
+        status = run("docker","--context","default","inspect","--format","{{.State.Health.Status}}",cid,capture=True).decode().strip()
+        if status == "healthy": break
+        time.sleep(2)
+    else: raise RuntimeError("Container not healthy")
+    for p in (directory / "web").rglob("*"):
+        if p.is_file() and hashlib.sha256(get(p.relative_to(directory / "web").as_posix())).hexdigest() != hashfile(p):
+            raise RuntimeError("HTTP checksum mismatch: " + str(p))
+    for path in (".git/config","infrastructure/compose.yaml","supabase/schema/arena_v117_revenue_reconciliation.sql","manifest.json","tests/smoke.mjs","docs/README.md"):
+        try: get(path)
+        except urllib.error.HTTPError as e:
+            if e.code not in (403,404): raise
+        else: raise RuntimeError("Internal file exposed: "+path)
+def log(root, event, **fields):
+    with (root / "history.jsonl").open("a") as f:
+        f.write(json.dumps(dict(event=event, timestamp=datetime.now(timezone.utc).isoformat(), **fields))+"\n")
+def activate(root, target, state):
+    preflight(target)
+    old = P(state["current"]) if state.get("current") else None
+    if old:
+        try: health(old)
+        except Exception as e: log(root,"pre_health_failed",error=str(e))
+    log(root,"attempt",target=target.name)
+    try:
+        compose(target,"up","-d","--pull","never","--force-recreate")
+        health(target)
+        dump(root / "state.json", {"current":str(target),"previous":str(old) if old and old != target else state.get("previous")})
+    except Exception as e:
+        log(root,"failed",target=target.name,error=str(e))
+        if old and old != target:
+            preflight(old); compose(old,"up","-d","--pull","never","--force-recreate"); health(old)
+            log(root,"auto_rollback_verified",target=old.name)
+        elif not old:
+            # No prior release: remove only our own Compose project.
+            compose(target,"down")
+        raise
+    log(root,"activated",target=target.name)
+def main():
+    global PORT
+    a=argparse.ArgumentParser()
+    a.add_argument("--root",required=True,type=P)
+    a.add_argument("--repo",type=P,default=P.cwd())
+    a.add_argument("--port",type=int,default=18082,choices=[18082])
+    a.add_argument("command",choices=["prepare","deploy","rollback","status","verify","stop"])
+    a.add_argument("--commit"); a.add_argument("--image")
+    args=a.parse_args()
+    root=args.root.resolve(); PORT=args.port
+    if root.name != "infra-preview": raise ValueError("Use dedicated infra-preview directory")
+    root.mkdir(parents=True,exist_ok=True,mode=0o700); (root/"releases").mkdir(exist_ok=True)
+    with (root/".lock").open("a") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        state=read(root/"state.json") if (root/"state.json").exists() else {}
+        for key in ("current","previous"):
+            if state.get(key) and P(state[key]).parent != root/"releases": raise ValueError("Invalid state path")
+        if args.command in ("prepare","deploy"):
+            if not args.commit or not args.image: a.error("--commit and --image required")
+            target=prepare(args.repo,root,args.commit,args.image)
+            if args.command=="deploy": activate(root,target,state)
+            print(json.dumps({"release":str(target),"verified":True}))
+        elif args.command=="rollback":
+            if not state.get("previous"): raise ValueError("No previous release")
+            activate(root,P(state["previous"]),state)
+        elif args.command=="status":
+            print(json.dumps(state,indent=2))
+            if state.get("current"): compose(P(state["current"]),"ps")
+        else:
+            if not state.get("current"): raise ValueError("No active release")
+            target=P(state["current"])
+            if args.command=="verify": health(target); print("PASS: HTTP, health, isolation, SHA-256")
+            else: compose(target,"down"); log(root,"stopped",target=target.name)
+if __name__=="__main__": main()
