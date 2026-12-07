@@ -2,5 +2,6 @@
   "infrastructure_version": "1.1.8",
   "application_baseline": "1.1.7",
   "mode": "offline-preview",
-  "production_enabled": false
+  "production_enabled": false,
+  "validation": "server-manual-rollback-only"
 }
