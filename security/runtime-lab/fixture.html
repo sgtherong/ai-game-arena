@@ -1,0 +1,12 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>First-party runtime isolation fixture</title><h1>Isolated fixture</h1><button id="input">Input</button><button id="complete">Complete</button><script>
+let token='',seq=0;
+window.addEventListener('message',e=>{
+  if(e.source!==parent||!e.data||e.data.v!==1||e.data.event!=='init'||typeof e.data.nonce!=='string'||token)return;
+  token=e.data.nonce;send('ready');
+});
+function send(event){parent.postMessage({v:1,event,nonce:token,seq:++seq},'*')}
+window.fixtureSend=send;
+window.fixtureRaw=(value)=>parent.postMessage({v:1,event:'input',nonce:token,seq:seq+1,...value},'*');
+document.querySelector('#input').onclick=()=>send('input');
+document.querySelector('#complete').onclick=()=>send('complete');
+</script></html>
