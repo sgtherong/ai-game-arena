@@ -1,0 +1,20 @@
+name: Staging publication security gate
+on:
+  push:
+    branches: [feature/v1.2.1-malware-gate]
+    paths: ['security/staging/publication/**','.github/workflows/publication-gate.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  database-gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          IMAGE=postgres@sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7
+          docker pull "$IMAGE"
+          bash security/staging/publication/run-lab.sh "$IMAGE"
