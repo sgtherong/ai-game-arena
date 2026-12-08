@@ -53,10 +53,10 @@ def manifest(directory):
     return result
 def verify(directory):
     if directory.is_symlink() or not directory.is_dir(): raise ValueError("Invalid release directory")
-    if (directory / "compose.yaml").is_symlink() or (directory / "compose.yaml").read_bytes() != TRUSTED_COMPOSE:
-        raise ValueError("Unapproved Compose template")
     if manifest(directory) != read(directory / "manifest.json"):
         raise ValueError("Release checksum or file inventory mismatch")
+    if (directory / "compose.yaml").read_bytes() != TRUSTED_COMPOSE:
+        raise ValueError("Unapproved Compose template")
     if (directory / "web/config.js").read_bytes() != OFFLINE:
         raise ValueError("Live config prohibited")
     meta = read(directory / "deployment.json")

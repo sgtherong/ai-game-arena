@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Bounded, non-executing ZIP structural gate. NOT antivirus or security approval."""
-import argparse, hashlib, io, json, pathlib, re, stat, sys, unicodedata, zipfile
+import argparse, hashlib, io, json, pathlib, re, stat, sys, unicodedata, zipfile, zlib
 MAX = 2 * 1024 * 1024
 MAX_ENTRIES = 100
 EXTENSIONS = {".html",".htm",".js",".css",".json",".txt",".png",".jpg",".jpeg",".webp",".gif",".mp3",".wav",".ogg",".mp4"}
@@ -43,7 +43,7 @@ def inspect(data):
             entries=[n for n in z.namelist() if n=="index.html" or n.endswith("/index.html")]
             if "index.html" not in entries and len(entries)!=1: raise ValueError("index_missing_or_ambiguous")
             result.update(status="structure_pass",entries=len(infos),expanded_bytes=total)
-    except (ValueError,RuntimeError,NotImplementedError,zipfile.BadZipFile,OSError,EOFError) as e:
+    except (ValueError,RuntimeError,NotImplementedError,zipfile.BadZipFile,OSError,EOFError,zlib.error) as e:
         result["reason"]=str(e)[:160]
     return result
 def main():
