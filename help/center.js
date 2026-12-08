@@ -23,7 +23,7 @@ function renderResults(){
  for(const section of d.sections){add(article,"h3",l(section.title));add(article,"p",l(section.body));}
  const links=add(article,"div",undefined,"related");link(links,t("Related policy (draft)","관련 정책(초안)"),"../policies/center.html?lang="+(lang?"ko":"en")+"#"+d.policy);link(links,t("Back to platform","플랫폼으로 돌아가기"),"../");
  }else{const h=add(article,"h2",t("No matching guides","일치하는 가이드 없음"));h.id="guide-title";add(article,"p",t("Try another keyword, category or content type.","다른 키워드·분류·콘텐츠 유형을 선택하세요."));}
- for(const {d,f} of faqs){const details=add(faq,"details");add(details,"summary",l(f.question));add(details,"p",l(f.answer));link(details,t("Read guide: ","가이드 보기: ")+l(d.title),"?lang="+(lang?"ko":"en")+"#"+d.id);}
+ for(const {d,f} of faqs){const details=add(faq,"details");add(details,"summary",l(f.question));add(details,"p",l(f.answer));const a=link(details,t("Read guide: ","가이드 보기: ")+l(d.title),"?lang="+(lang?"ko":"en")+"#"+d.id);a.onclick=e=>{e.preventDefault();selected=d.id;$("search").value="";$("category").value="all";$("type").value="all";history.replaceState(null,"","#"+d.id);renderResults();$("article").focus();};}
  if(!faqs.length)add(faq,"p",t("No matching FAQs.","일치하는 FAQ가 없습니다."),"muted");
 }
 function options(id,entries){const select=$(id),old=select.value||"all";select.replaceChildren();for(const [key,name] of entries){const o=el("option",name);o.value=key;select.append(o);}select.value=old;}
