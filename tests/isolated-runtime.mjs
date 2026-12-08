@@ -37,7 +37,9 @@ try{
     const page=await ctx.newPage();
     await page.goto(parentOrigin+'/');
     const snap=()=>page.evaluate(()=>window.lab.snapshot());
-    const ready=()=>page.waitForFunction(()=>window.lab?.snapshot().state==='ready');
+    // Poll through direct browser protocol evaluation; never relax script-src for test helpers.
+    const wait=async(predicate)=>{const until=Date.now()+12000;while(Date.now()<until){const value=await page.evaluate(()=>window.lab?.snapshot()||null);if(value&&predicate(value))return;await new Promise(r=>setTimeout(r,40));}throw Error('Runtime condition timeout: '+JSON.stringify(await snap()));};
+    const ready=()=>wait(s=>s.state==='ready');
     const getFrame=()=>page.frames().find(f=>f.url()===runtimeOrigin+'/fixture.html');
     await ready();
     const frame=getFrame();assert(frame);
@@ -66,19 +68,19 @@ try{
     // Ignore arbitrary messages not sent by this iframe, reject wrong token/shape/sequence.
     await page.evaluate(()=>window.dispatchEvent(new MessageEvent('message',{origin:'null',data:{v:1,event:'input',nonce:'fake',seq:2}})));
     await frame.evaluate(()=>{fixtureRaw({nonce:'wrong'});fixtureRaw({extra:'not allowed'});fixtureRaw({seq:99});fixtureRaw({event:'publish'});});
-    await page.waitForFunction(()=>window.lab.snapshot().rejected===4);
+    await wait(s=>s.rejected===4);
     assert.equal((await snap()).inputs,0);
     await frame.locator('#input').click();await frame.locator('#complete').click();
-    await page.waitForFunction(()=>window.lab.snapshot().completed);
+    await wait(s=>s.completed);
     const result=await snap();assert.equal(result.inputs,1);assert.equal(result.accepted,3);assert.equal(result.officialEligible,false);
     console.log('PASS:',name,'source, nonce, strict schema, sequence and observation-only');
     await frame.evaluate(()=>{for(let i=0;i<40;i++)fixtureSend('input')});
-    await page.waitForFunction(()=>window.lab.snapshot().state==='closed');
+    await wait(s=>s.state==='closed');
     assert.equal((await snap()).reason,'message-limit');assert.equal(await page.locator('iframe').count(),0);
     console.log('PASS:',name,'message flood closes session');
     await page.evaluate(()=>startLab());await ready();
     await getFrame().evaluate(()=>location.href='/next.html');
-    await page.waitForFunction(()=>window.lab.snapshot().state==='closed');
+    await wait(s=>s.state==='closed');
     assert.equal((await snap()).reason,'frame-navigation');
     assert.equal(await page.locator('iframe').count(),0);
     assert.equal(unexpected,0);
