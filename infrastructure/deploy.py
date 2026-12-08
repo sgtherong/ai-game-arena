@@ -8,7 +8,8 @@ FILES = (
     "assets/gamenovent-logo.svg", "assets/gamenovent-mark.svg",
     "games/neon/index.html", "games/orbit/index.html", "games/tiles/index.html",
     "games/skyline-courier/index.html", "policies/privacy.html", "policies/submissions.html",
-    "policies/terms.html", "practice/index.html", "practice/lab.css", "practice/lab.js",
+    "policies/terms.html", "policies/center.html", "policies/catalog.js",
+    "policies/center.css", "policies/center.js", "practice/index.html", "practice/lab.css", "practice/lab.js",
 )
 OFFLINE = b"window.ARENA_CONFIG = {}; // Infrastructure preview: no Supabase connection.\n"
 PROJECT = "agn-infra-preview"
