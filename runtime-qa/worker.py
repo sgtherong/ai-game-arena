@@ -2,13 +2,15 @@
 """Run one explicitly trusted QA job on a dedicated disposable test VM.
 Do not run arbitrary public submissions: Docker alone is not a security boundary.
 No worker token is passed to the browser container."""
-import argparse, hashlib, json, os, pathlib, subprocess, tempfile, urllib.request, urllib.parse, uuid
+import argparse, hashlib, json, pathlib, subprocess, tempfile, uuid, zipfile
+import sys
+sys.path.insert(0,str(pathlib.Path(__file__).resolve().parent.parent / "security"))
+from zip_gate import inspect, MAX
 
-MAX=2*1024*1024
 p=argparse.ArgumentParser()
 p.add_argument("--trusted-pilot",action="store_true",required=True)
 p.add_argument("--image",default="arena-runtime-pilot:0.98")
-p.add_argument("--fixture",type=pathlib.Path,help="Local trusted ZIP only; no remote job or credentials.")
+p.add_argument("--fixture",type=pathlib.Path,required=True,help="Exact built-in smoke fixture only; remote queue disabled.")
 args=p.parse_args()
 def execute(data,plan=None):
     with tempfile.TemporaryDirectory(prefix="arena-qa-") as tmp:
@@ -27,28 +29,20 @@ def execute(data,plan=None):
         finally:
             try:subprocess.run(["docker","rm","-f",name],capture_output=True,timeout=10,check=False)
             except Exception:pass
-if args.fixture:
-    data=args.fixture.read_bytes()
-    if len(data)>MAX:raise SystemExit("Fixture too large")
-    print(json.dumps(execute(data),ensure_ascii=False));raise SystemExit(0)
-token=os.environ.get("ARENA_RUNTIME_WORKER_TOKEN","")
-base=os.environ.get("ARENA_SUPABASE_URL","").rstrip("/")
-if len(token)<32 or urllib.parse.urlsplit(base).scheme!="https":raise SystemExit("Set worker token and HTTPS project URL")
-endpoint=base+"/functions/v1/arena-runtime-qa"
-def call(body):
-    req=urllib.request.Request(endpoint,data=json.dumps(body).encode(),headers={"Content-Type":"application/json","x-arena-worker-token":token},method="POST")
-    with urllib.request.urlopen(req,timeout=30) as r:return json.load(r)
-job=call({"action":"claim"}).get("job")
-if not job:print("No QA jobs");raise SystemExit(0)
-report={"outcome":"error","reason":"Package download or hash validation failed"}
-try:
-    u=urllib.parse.urlsplit(job["url"]);b=urllib.parse.urlsplit(base)
-    if u.scheme!="https" or u.netloc!=b.netloc:raise ValueError("Unexpected signed URL")
-    with urllib.request.urlopen(job["url"],timeout=25) as f:
-        if urllib.parse.urlsplit(f.geturl()).netloc!=b.netloc:raise ValueError("Unexpected redirect")
-        data=f.read(MAX+1)
-    if len(data)>MAX or hashlib.sha256(data).hexdigest()!=job["sha"]:raise ValueError("Package mismatch")
-    report=execute(data,job.get("plan"))
-except Exception:pass
-result=call({"action":"finish","version_id":job["version_id"],"lease":job["lease"],"sha":job["sha"],"report":report})
-print("QA",job["version_id"],result.get("status"))
+# The only eligible input is an exact built-in fixture payload; ZIP timestamp differences are harmless.
+with args.fixture.open("rb") as stream: data=stream.read(MAX+1)
+gate=inspect(data)
+if gate["status"]!="structure_pass": raise SystemExit("Fixture structure rejected")
+with tempfile.TemporaryDirectory(prefix="arena-fixture-reference-") as tmp:
+    from io import BytesIO
+    with zipfile.ZipFile(BytesIO(data)) as actual:
+        if actual.namelist()!=["index.html"]: raise SystemExit("Built-in fixture required")
+        payload=actual.read("index.html")
+    allowed=False
+    for kind in ("arcade","puzzle"):
+        expected=pathlib.Path(tmp)/"expected.zip"
+        subprocess.run([sys.executable,str(pathlib.Path(__file__).with_name("make_fixture.py")),str(expected),kind],stdout=subprocess.DEVNULL,check=True)
+        with zipfile.ZipFile(expected) as reference:
+            allowed=allowed or payload==reference.read("index.html")
+    if not allowed: raise SystemExit("Non-first-party payload prohibited")
+print(json.dumps(execute(data),ensure_ascii=False))

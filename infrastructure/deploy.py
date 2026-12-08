@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Local-only immutable static release manager. No live database, SSH or firewall operations."""
-import argparse, hashlib, json, os, pathlib, re, shutil, subprocess, tempfile, time, urllib.request, urllib.error, fcntl, socket
+import argparse, hashlib, json, os, pathlib, re, shutil, subprocess, tempfile, time, urllib.request, urllib.error, fcntl, socket, stat
 from datetime import datetime, timezone
 P = pathlib.Path
 FILES = (
@@ -17,6 +17,8 @@ PROJECT = "agn-infra-preview"
 PORT = 18082
 DIGEST = re.compile(r"(?:docker\.io/library/)?nginx(?:\:[\w.-]+)?@sha256:[a-f0-9]{64}\Z")
 SHA = re.compile(r"[a-f0-9]{40}\Z")
+# Reviewed offline Compose template. Changes require a new security review.
+TRUSTED_COMPOSE = "services:\n  web:\n    image: ${AGN_IMAGE:?digest required}\n    entrypoint: [\"nginx\", \"-g\", \"daemon off;\"]\n    user: \"101:101\"\n    read_only: true\n    cap_drop: [ALL]\n    security_opt: [\"no-new-privileges:true\"]\n    restart: unless-stopped\n    cpus: 0.5\n    mem_limit: 128m\n    pids_limit: 64\n    ports: [\"127.0.0.1:${AGN_PORT:-18082}:8080\"]\n    volumes:\n      - ./web:/usr/share/nginx/html:ro\n      - ./nginx.conf:/etc/nginx/nginx.conf:ro\n    tmpfs:\n      - /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777\n    logging:\n      driver: json-file\n      options:\n        max-size: \"10m\"\n        max-file: \"3\"\n    healthcheck:\n      test: [\"CMD\", \"wget\", \"-q\", \"-O\", \"/dev/null\", \"http://127.0.0.1:8080/healthz\"]\n      interval: 10s\n      timeout: 3s\n      retries: 3\n      start_period: 5s\n".encode("utf-8")
 def run(*args, env=None, capture=False):
     return subprocess.run(args, check=True, env=env, stdout=subprocess.PIPE if capture else None).stdout
 def git(repo, *args):
@@ -41,11 +43,18 @@ def read(path):
 def manifest(directory):
     result = {}
     for p in sorted(directory.rglob("*")):
-        if p.is_symlink(): raise ValueError("Symlink in release: " + str(p))
+        st = p.lstat()
+        if not (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode)):
+            raise ValueError("Special file or symlink in release: " + str(p))
+        if stat.S_ISREG(st.st_mode) and st.st_nlink != 1:
+            raise ValueError("Hard-linked release file: " + str(p))
         if p.is_file() and p != directory / "manifest.json":
             result[p.relative_to(directory).as_posix()] = hashfile(p)
     return result
 def verify(directory):
+    if directory.is_symlink() or not directory.is_dir(): raise ValueError("Invalid release directory")
+    if (directory / "compose.yaml").is_symlink() or (directory / "compose.yaml").read_bytes() != TRUSTED_COMPOSE:
+        raise ValueError("Unapproved Compose template")
     if manifest(directory) != read(directory / "manifest.json"):
         raise ValueError("Release checksum or file inventory mismatch")
     if (directory / "web/config.js").read_bytes() != OFFLINE:
@@ -55,6 +64,8 @@ def verify(directory):
         raise ValueError("Invalid release metadata")
     if meta["mode"] != "offline-preview" or meta["production_enabled"] is not False: raise ValueError("Production disabled")
     return meta
+def public_metadata(version, commit):
+    return {"infrastructure_version":version["infrastructure_version"],"application_baseline":version["application_baseline"],"commit":commit,"mode":"offline-preview"}
 def prepare(repo, root, commit, image):
     if not SHA.fullmatch(commit) or not DIGEST.fullmatch(image):
         raise ValueError("Full Git SHA and nginx digest required")
@@ -63,6 +74,17 @@ def prepare(repo, root, commit, image):
     release = root / "releases" / (commit + "-" + image.split(":")[-1])
     if release.exists():
         verify(release)
+        expected = set(FILES) | {"healthz", "release.json"}
+        actual = {p.relative_to(release / "web").as_posix() for p in (release / "web").rglob("*") if p.is_file()}
+        if actual != expected: raise ValueError("Unexpected web inventory")
+        for name in FILES:
+            data = OFFLINE if name == "config.js" else blob(repo, commit, name)
+            if (release / "web" / name).read_bytes() != data: raise ValueError("Source mismatch: " + name)
+        for name in ("compose.yaml", "nginx.conf", "release.json"):
+            if (release / name).read_bytes() != blob(repo, commit, "infrastructure/" + name): raise ValueError("Source mismatch: " + name)
+        version = read(release / "release.json")
+        if read(release / "deployment.json") != dict(version, commit=commit, image=image): raise ValueError("Metadata mismatch")
+        if read(release / "web/release.json") != public_metadata(version, commit) or (release / "web/healthz").read_bytes() != b"ok\n": raise ValueError("Generated metadata mismatch")
         return release
     if shutil.disk_usage(root).free < 2*1024**3:
         raise ValueError("Less than 2 GiB free; deployment refused")
@@ -81,7 +103,7 @@ def prepare(repo, root, commit, image):
         meta = dict(version, commit=commit, image=image)
         dump(temp / "deployment.json", meta)
         (temp / "web/healthz").write_bytes(b"ok\n")
-        (temp / "web/release.json").write_text(json.dumps({"infrastructure_version":version["infrastructure_version"],"commit":commit,"mode":"offline-preview"})+"\n")
+        (temp / "web/release.json").write_text(json.dumps(public_metadata(version, commit))+"\n")
         dump(temp / "manifest.json", manifest(temp))
         for p in temp.rglob("*"):
             p.chmod(0o755 if p.is_dir() else 0o644)
@@ -102,8 +124,11 @@ def preflight(directory):
     meta = verify(directory)
     run("docker", "--context", "default", "image", "inspect", meta["image"], capture=True)
     compose(directory, "config", "--quiet")
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise RuntimeError("Unexpected HTTP redirect")
 def get(path):
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
     with opener.open("http://127.0.0.1:" + str(PORT) + "/" + path, timeout=3) as r:
         if r.status != 200: raise RuntimeError("Unexpected HTTP status")
         return r.read()
@@ -164,6 +189,7 @@ def main():
     a.add_argument("command",choices=["prepare","deploy","rollback","status","verify","stop"])
     a.add_argument("--commit"); a.add_argument("--image")
     args=a.parse_args()
+    if args.root.is_symlink(): raise ValueError("Symlinked root prohibited")
     root=args.root.resolve(); PORT=args.port
     if root.name != "infra-preview": raise ValueError("Use dedicated infra-preview directory")
     root.mkdir(parents=True,exist_ok=True,mode=0o700); (root/"releases").mkdir(exist_ok=True)
