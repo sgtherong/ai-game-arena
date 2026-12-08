@@ -1,7 +1,8 @@
 {
   "infrastructure_version": "1.1.8",
-  "application_baseline": "1.1.9",
+  "application_baseline": "1.2.0",
   "mode": "offline-preview",
   "production_enabled": false,
-  "policy_status": "draft-only"
+  "policy_status": "draft-only",
+  "help_status": "preview"
 }
