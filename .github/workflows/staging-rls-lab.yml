@@ -1,0 +1,21 @@
+name: Isolated staging RLS lab
+on:
+  push:
+    branches: [feature/v1.2.1-staging-rls-lab]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolated-postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Run synthetic lab (no production credentials)
+        run: |
+          docker pull postgres:17-bookworm
+          IMAGE="$(docker image inspect postgres:17-bookworm --format '{{index .RepoDigests 0}}')"
+          echo "Resolved test image: $IMAGE"
+          bash security/staging/run-lab.sh "$IMAGE"
