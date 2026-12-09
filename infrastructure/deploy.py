@@ -10,6 +10,7 @@ FILES = (
     "games/skyline-courier/index.html", "policies/privacy.html", "policies/submissions.html",
     "policies/terms.html", "policies/center.html", "policies/catalog.js",
     "policies/center.css", "policies/center.js",
+    "infra/center.html", "infra/center.css", "infra/center.js",
     "help/center.html", "help/catalog.js", "help/center.css", "help/center.js", "practice/index.html", "practice/lab.css", "practice/lab.js",
 )
 OFFLINE = b"window.ARENA_CONFIG = {}; // Infrastructure preview: no Supabase connection.\n"
@@ -147,7 +148,7 @@ def health(directory):
     for p in (directory / "web").rglob("*"):
         if p.is_file() and hashlib.sha256(get(p.relative_to(directory / "web").as_posix())).hexdigest() != hashfile(p):
             raise RuntimeError("HTTP checksum mismatch: " + str(p))
-    for path in (".git/config","infrastructure/compose.yaml","supabase/schema/arena_v117_revenue_reconciliation.sql","manifest.json","tests/smoke.mjs","docs/README.md"):
+    for path in (".git/config","infrastructure/compose.yaml","supabase/schema/arena_v117_revenue_reconciliation.sql","manifest.json","tests/smoke.mjs","docs/README.md","infrastructure/snapshot.py","security/security_audit.py"):
         try: get(path)
         except urllib.error.HTTPError as e:
             if e.code not in (403,404): raise

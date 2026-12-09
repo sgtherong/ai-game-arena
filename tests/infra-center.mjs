@@ -1,0 +1,25 @@
+import { chromium } from 'playwright';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+const routes={'/':['infra/center.html','text/html'],'/center.css':['infra/center.css','text/css'],'/center.js':['infra/center.js','application/javascript']};
+const srv=createServer(async(req,res)=>{const r=routes[req.url];if(!r){res.writeHead(404);return res.end()}res.writeHead(200,{'Content-Type':r[1],'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; object-src 'none'; form-action 'none'"});res.end(await readFile(r[0]))});
+await new Promise(ok=>srv.listen(0,'127.0.0.1',ok));
+const b=await chromium.launch({headless:true});
+try{
+ for(const viewport of [{width:1280,height:800},{width:390,height:844}]){
+  const p=await b.newPage({viewport});await p.goto('http://127.0.0.1:'+srv.address().port+'/');
+  assert.match(await p.locator('#status').textContent(),/미등록/);
+  const row=id=>({service:id,http:200,state:'running',health:'healthy',read_only:true,privileged:false,loopback_only:true,memory_limit_mib:128});
+  const sample={schema:1,source:'local_operator_snapshot',captured_at:'2026-01-01T00:00:00Z',host:{cpu_count:2,load_1m:0.1,ram_total_mib:4096,ram_available_mib:3000,swap_used_mib:0,disk_total_mib:30000,disk_free_mib:21000},services:[row('legacy'),row('preview')],release:{application_baseline:'1.2.1',infrastructure_version:'1.1.8',commit:'a'.repeat(40),mode:'offline-preview'},production_enabled:false};
+  const load=async x=>p.locator('#file').setInputFiles({name:'snapshot.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(x))});
+  await load(sample);await p.locator('#status').filter({hasText:'오래된 정보'}).waitFor();assert.match(await p.locator('#release').textContent(),/1.2.1/);
+  assert.equal(await p.locator('#services tr').count(),2);assert.match(await p.locator('#services').textContent(),/healthy/);
+  await p.locator('#lang').click();assert.match(await p.locator('#status').textContent(),/stale/);
+  await load({...sample,secret:'should not render'});await p.locator('#status').filter({hasText:'Invalid snapshot'}).waitFor();assert(!((await p.locator('body').textContent()).includes('should not render')));
+  await p.locator('#clear').click();assert.match(await p.locator('#status').textContent(),/No snapshot/);
+  assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+  console.log('PASS: offline snapshot import, schema rejection, stale state, language, clear, responsive',viewport.width);
+  await p.close();
+ }
+}finally{await b.close();srv.close()}
