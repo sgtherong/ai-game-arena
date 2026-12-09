@@ -106,6 +106,7 @@ def copy_db(src,dst):
     dst.chmod(0o600)
     with dst.open("rb") as f:os.fsync(f.fileno())
     return check_db(dst)
+class BackupQuotaError(ValueError):pass
 def capacity(root):
     directory(root,True)
     count=0;total=0
@@ -116,7 +117,7 @@ def capacity(root):
         directory(p,True)
         _,size=inventory(p)
         count+=1;total+=size
-    if count>=MAX_SETS or total+MAX_SET>MAX_TOTAL:raise ValueError("Backup quota reached; manual archival required")
+    if count>=MAX_SETS or total+MAX_SET>MAX_TOTAL:raise BackupQuotaError("Backup quota reached; manual archival required")
     if shutil.disk_usage(root).free<2*1024**3+MAX_SET:raise ValueError("Insufficient disk reserve")
 def create(root):
     directory(root,True)

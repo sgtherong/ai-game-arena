@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily AI GAMENOVENT local backup candidate
+
+[Timer]
+OnCalendar=*-*-* 03:30:00 Asia/Seoul
+Persistent=true
+AccuracySec=1min
+Unit=agn-local-backup.service
+
+[Install]
+WantedBy=timers.target

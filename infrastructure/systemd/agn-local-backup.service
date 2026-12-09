@@ -1,0 +1,29 @@
+[Unit]
+Description=AI GAMENOVENT local backup and isolated recovery verification
+ConditionPathIsDirectory=/var/lib/ai-gamenovent/backups
+ConditionPathIsDirectory=/var/lib/ai-gamenovent/backup-control
+ConditionPathExists=/var/lib/ai-gamenovent/source-v123-scheduler/infrastructure/backup_schedule.py
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+ExecStart=/usr/bin/python3 -I -B /var/lib/ai-gamenovent/source-v123-scheduler/infrastructure/backup_schedule.py run
+TimeoutStartSec=120
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+InaccessiblePaths=-/run/docker.sock
+ReadWritePaths=/var/lib/ai-gamenovent/backups /var/lib/ai-gamenovent/backup-control
+MemoryMax=256M
+CPUQuota=50%
+TasksMax=16
