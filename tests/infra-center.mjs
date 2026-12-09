@@ -55,6 +55,15 @@ try{
   assert.match(await p.locator('#resourceMetrics').textContent(),/3\/3/);
   await loadHist({...hist,continuous_uptime_verified:true});await p.locator('#resourceStatus').filter({hasText:'Invalid resource history'}).waitFor();
   await p.locator('#resourceClear').click();assert.equal(await p.locator('#resourceRows tr').count(),0);
+  assert.match(await p.locator('#backupStatus').textContent(),/No backup data/);
+  const bk={schema:1,source:'local_backup_summary',captured_at:sample.captured_at,storage_state:'observed',max_sets:5,max_bytes:503316480,sets:[{id:'backup-20261209T000000Z-aaaaaaaaaaaa',bytes:1234,integrity:'local_manifest_match',resource_samples:1}],total_bytes:1234,schedule:null,schedule_enabled_verified:false,production_db_included:false,offsite_verified:false};
+  const loadBackup=async x=>p.locator('#backupFile').setInputFiles({name:'backup-summary.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(x))});
+  await loadBackup(bk);await p.locator('#backupStatus').filter({hasText:'Imported backup summary'}).waitFor();assert.match(await p.locator('#backupRows').textContent(),/Local manifest match/);assert.match(await p.locator('#backupMetrics').textContent(),/1 \/ 5/);
+  await loadBackup({...bk,schedule:{attempt_at:sample.captured_at,status:'verified',last_success_id:bk.sets[0].id},sets:[{...bk.sets[0],integrity:'failed',resource_samples:null}]});
+  await p.locator('#backupRows').filter({hasText:'Check failed'}).waitFor();assert.match(await p.locator('#backupDetails').textContent(),/Successful drill receipt/);
+  await loadBackup({...bk,total_bytes:0});await p.locator('#backupStatus').filter({hasText:'Invalid backup summary'}).waitFor();assert.equal(await p.locator('#backupRows tr').count(),0);
+  await loadBackup({...bk,offsite_verified:true});await p.locator('#backupStatus').filter({hasText:'Invalid backup summary'}).waitFor();
+  await p.locator('#backupClear').click();assert.match(await p.locator('#backupStatus').textContent(),/No backup data/);
   assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
   console.log('PASS: offline snapshot import, schema rejection, stale state, language, clear, responsive',viewport.width);
   await p.close();

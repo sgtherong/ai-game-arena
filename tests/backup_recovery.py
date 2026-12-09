@@ -4,6 +4,8 @@ sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"infrastructur
 import backup_recovery as b
 import resource_history as h
 import deploy
+import backup_summary as summary
+import backup_schedule as schedule
 class Tests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory(dir=pathlib.Path.cwd())
@@ -59,5 +61,35 @@ class Tests(unittest.TestCase):
     def test_invalid_state_path(self):
         (self.live/"state.json").write_text(json.dumps({"current":"/tmp/"+self.current.name,"previous":str(self.previous)}))
         with self.assertRaises(ValueError):self.create()
+    def test_summary_local_and_supplied_digest(self):
+        x=self.create();p=self.path(x)
+        local=summary.summary(self.root)
+        self.assertEqual(local["sets"][0]["integrity"],"local_manifest_match")
+        self.assertIsNone(local["schedule"]);self.assertFalse(local["production_db_included"])
+        anchored=summary.summary(self.root,(x["backup"],x["manifest_sha256"]))
+        self.assertEqual(anchored["sets"][0]["integrity"],"supplied_digest_match")
+        self.assertNotIn(x["manifest_sha256"],json.dumps(anchored))
+        self.assertEqual(anchored["sets"][0]["resource_samples"],1)
+        self.assertEqual(anchored["total_bytes"],b.inventory(p)[1])
+    def test_summary_wrong_digest_and_tamper(self):
+        x=self.create()
+        self.assertEqual(summary.summary(self.root,(x["backup"],"0"*64))["sets"][0]["integrity"],"failed")
+        (self.path(x)/"resource.sqlite3").write_bytes(b"tamper")
+        self.assertEqual(summary.summary(self.root)["sets"][0]["integrity"],"failed")
+    def test_summary_busy_and_unexpected_entry(self):
+        x=self.create()
+        with b.locked(self.root/"backups"/".lock",True):
+            self.assertEqual(summary.summary(self.root)["storage_state"],"unavailable")
+        (self.root/"backups"/"unexpected").touch()
+        self.assertEqual(summary.summary(self.root)["storage_state"],"unavailable")
+    def test_summary_schedule_receipt_is_not_current_proof(self):
+        x=self.create();control=self.root/"backup-control";control.mkdir()
+        now=schedule.now_utc();ref={"id":x["backup"],"sha256":x["manifest_sha256"]}
+        schedule.save(control,{"schema":1,"attempt_day":schedule.day(now),"attempt_at":schedule.stamp(now),"status":"verified","backup":ref,"last_success":ref})
+        with b.locked(control/".lock",True,True):pass
+        d=summary.summary(self.root)
+        self.assertEqual(d["schedule"]["status"],"verified")
+        self.assertFalse(d["schedule_enabled_verified"])
+        self.assertNotIn(ref["sha256"],json.dumps(d))
 if __name__=="__main__":
     os.umask(0o077);unittest.main(verbosity=2)

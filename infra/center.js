@@ -178,6 +178,38 @@ function renderResource(){
  $('resourceLimit').textContent=T('그래프는 관측된 시간만 표시 · 표는 최근 최대 48시간 구간 · 정상 관측 비율은 연속 가동률(SLA)이 아님 · 예약 수집 여부는 확인되지 않음','Charts show observed hours only; table shows up to 48 latest buckets. Healthy observation ratio is not continuous uptime/SLA. Scheduling status unverified.');
 }
 
+let backupData=null,backupError=false,backupSelection=0;
+const backupId=v=>typeof v==='string'&&/^backup-\d{8}T\d{6}Z-[a-f0-9]{12}$/.test(v);
+const backupBytes=v=>Number.isInteger(v)&&n(v,503316480);
+function validBackup(x){
+ if(!keys(x,'schema source captured_at storage_state max_sets max_bytes sets total_bytes schedule schedule_enabled_verified production_db_included offsite_verified')||x.schema!==1||x.source!=='local_backup_summary'||!utc(x.captured_at)||!['observed','unavailable'].includes(x.storage_state)||x.max_sets!==5||x.max_bytes!==503316480||x.schedule_enabled_verified!==false||x.production_db_included!==false||x.offsite_verified!==false||!Array.isArray(x.sets)||x.sets.length>5)return false;
+ if(x.storage_state==='unavailable'&&(x.sets.length!==0||x.total_bytes!==null))return false;
+ if(!x.sets.every(b=>keys(b,'id bytes integrity resource_samples')&&backupId(b.id)&&(b.bytes===null||backupBytes(b.bytes)&&b.bytes<=100663296)&&['failed','local_manifest_match','supplied_digest_match'].includes(b.integrity)&&(b.integrity==='failed'?b.resource_samples===null:b.bytes!==null&&Number.isInteger(b.resource_samples)&&n(b.resource_samples,8640))))return false;
+ if(new Set(x.sets.map(b=>b.id)).size!==x.sets.length)return false;
+ if(x.storage_state==='observed'&&x.total_bytes!==(x.sets.every(b=>b.bytes!==null)?x.sets.reduce((a,b)=>a+b.bytes,0):null))return false;
+ const s=x.schedule;return s===null||keys(s,'attempt_at status last_success_id')&&utc(s.attempt_at)&&['running','verified','quota_blocked','failed'].includes(s.status)&&(s.last_success_id===null||backupId(s.last_success_id))&&(s.status!=='verified'||s.last_success_id!==null);
+}
+function renderBackup(){
+ const d=backupData,observed=d?.storage_state==='observed',age=d?(Date.now()-Date.parse(d.captured_at))/1000:null;
+ $('backupTitle').textContent=T('백업 및 복구 센터','Backup & Recovery Center');
+ $('backupNotice').textContent=T('로컬 요약 파일의 관측 정보입니다. 복구 훈련 기록과 현재 파일 검사 결과를 구분하며 출처는 인증되지 않습니다.','Imported local summary, not live status. Historical recovery receipts differ from current integrity checks; provenance unverified.');
+ $('backupLabel').textContent=T('백업 요약 JSON','Backup summary JSON');$('backupClear').textContent=T('초기화','Clear');
+ $('backupStatus').textContent=backupError?T('잘못된 백업 요약 — 표시하지 않음','Invalid backup summary — hidden'):!d?T('백업 정보 미수집','No backup data'):T('가져온 요약 (미인증): ','Imported backup summary (untrusted): ')+d.captured_at+(age>300?T(' · 오래된 정보',' · stale'):age< -60?T(' · 시간 확인 필요',' · clock mismatch'):'');
+ const mib=v=>(v/1048576).toFixed(2)+' MiB';
+ const rows=d?.sets||[];
+ const metrics=[[T('보관 세트','Stored sets'),observed?rows.length+' / 5':'—'],[T('논리 파일 용량','Logical bytes'),d?.total_bytes==null?'—':mib(d.total_bytes)+' / 480 MiB'],[T('검사 실패','Failed checks'),observed?rows.filter(x=>x.integrity==='failed').length:'—'],[T('제공된 해시 일치','Supplied digest matches'),observed?rows.filter(x=>x.integrity==='supplied_digest_match').length:'—']];
+ $('backupMetrics').replaceChildren(...metrics.map(([k,v])=>{const c=node('div',undefined,'metric');c.append(node('small',k),node('strong',String(v)));return c}));
+ const sc=d?.schedule;
+ const labels={running:T('진행 또는 중단 기록','Running or interrupted receipt'),verified:T('복구 훈련 성공 기록','Successful drill receipt'),quota_blocked:T('보관 한도 차단','Quota blocked'),failed:T('실패 기록','Failed receipt')};
+ const last=sc?.last_success_id,match=last?rows.find(r=>r.id===last):null;
+ const details=[[T('저장소 수집','Inventory'),observed?T('수집됨','Observed'):T('미확인','Unknown')],[T('예약 실행 활성화','Timer enabled'),T('미확인','Unknown')],[T('최근 자동 실행 기록','Latest scheduled receipt'),sc?labels[sc.status]+' · '+sc.attempt_at:'—'],[T('최근 성공 백업 참조','Last successful backup reference'),last??'—'],[T('성공 참조의 현재 목록 존재','Successful reference in current inventory'),last&&observed?(match?T('있음','Present'):T('없음','Absent')):'—'],[T('운영 DB 백업','Production DB backup'),T('미포함','Not included')],[T('외부 저장소','Offsite recovery'),T('미검증','Not verified')]];
+ $('backupDetails').replaceChildren(...details.flatMap(([k,v])=>[node('dt',k),node('dd',v)]));
+ const h=node('tr');for(const v of ['Backup ID',T('용량','Size'),T('파일 검사','Integrity'),T('자원 표본','Resource samples')])h.append(node('th',v));$('backupHead').replaceChildren(h);
+ const integrity={failed:T('검사 실패','Check failed'),local_manifest_match:T('로컬 매니페스트 일치','Local manifest match'),supplied_digest_match:T('제공된 해시 일치','Supplied digest match')};
+ $('backupRows').replaceChildren(...rows.map(r=>{const tr=node('tr');for(const v of [r.id,r.bytes===null?'—':mib(r.bytes),integrity[r.integrity],r.resource_samples??'—'])tr.append(node('td',String(v)));return tr}));
+ $('backupLimit').textContent=T('최대 5세트 · 자동 삭제 없음 · 같은 서버 내 복구 훈련은 재해 복구 또는 실제 RTO를 보장하지 않습니다. 예약 실행 및 운영 DB는 별도 검증 필요.','Maximum 5 sets; no automatic deletion. Same-host copy drills do not prove disaster recovery or actual RTO. Timer and production DB require separate verification.');
+}
+
 function render(){
  document.documentElement.lang=lang?'en':'ko';$('lang').textContent=lang?'한국어':'English';
  $('title').textContent=T('인프라 관리 센터','Infrastructure Center');$('intro').textContent=T('관리자가 수동으로 수집한 상태 스냅샷을 조회합니다. 실시간 연결이나 관리자 인증 기능은 없습니다.','Inspect a manually collected operator snapshot. No live connection or administrator authentication.');
@@ -211,8 +243,11 @@ function render(){
  renderDb();
  renderIncidents();
  renderResource();
+ renderBackup();
  $('footer').textContent=T('읽기 전용 오프라인 미리보기 · 배포, 롤백, 서버 설정 변경 기능 없음 · 공개 서비스 운영 승인 아님','Read-only offline preview · no deploy, rollback or host changes · not production approval');
 }
+$('backupClear').onclick=()=>{backupSelection++;backupData=null;backupError=false;$('backupFile').value='';renderBackup()};
+$('backupFile').onchange=async()=>{const id=++backupSelection;backupData=null;backupError=false;const f=$('backupFile').files[0];if(!f){renderBackup();return}try{if(f.size>16384)throw Error();const x=JSON.parse(await f.text());if(!validBackup(x))throw Error();if(id!==backupSelection)return;backupData=x}catch{if(id!==backupSelection)return;backupError=true}renderBackup()};
 $('resourceRange').onchange=renderResource;
 $('resourceClear').onclick=()=>{resourceSelection++;resourceData=null;resourceError=false;$('resourceFile').value='';renderResource()};
 $('resourceFile').onchange=async()=>{const id=++resourceSelection;resourceData=null;resourceError=false;const f=$('resourceFile').files[0];if(!f){renderResource();return}try{if(f.size>524288)throw Error();const x=JSON.parse(await f.text());if(!validResource(x))throw Error();if(id!==resourceSelection)return;resourceData=x}catch{if(id!==resourceSelection)return;resourceError=true}renderResource()};
