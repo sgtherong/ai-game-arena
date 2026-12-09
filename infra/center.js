@@ -20,6 +20,37 @@ function valid(x){
 }
 function node(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e}
 const gib=n=>(n/1024).toFixed(2)+' GiB';
+let auditData=null,auditError=false,auditSelection=0;
+const auditTypes={"quarantine":{"submitted":"info","scan_no_detection":"info","scan_detected":"critical","scan_error":"high","scan_structure_rejected":"high","review_recorded":"info","review_rejected":"high","payload_expired":"info"},"handoff":{"request_pending":"info","receipt_no_detection":"info","receipt_detected":"critical","receipt_scan_error":"high","receipt_structure_rejected":"high"},"database":{"scan_no_detection":"info","scan_detected":"critical","scan_error":"high","scan_structure_rejected":"high","review_accept":"info","review_reject":"high","version_approved":"info","version_rejected":"high","portal_observation":"info"},"runtime":{"message_limit":"high","frame_navigation":"high","ready_timeout":"warning","session_timeout":"info"},"deployment":{"activated":"info","failed":"high","auto_rollback_verified":"warning"}};
+const levels=['info','warning','high','critical'];
+const ref=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
+const count=v=>Number.isInteger(v)&&n(v,10000);
+function validAudit(x){
+ if(!keys(x,'schema source captured_at verification checkpoint_seq event_count counts sources recent_alerts source_completeness publication_authority')||x.schema!==1||x.source!=='offline_audit_summary'||!utc(x.captured_at)||x.source_completeness!==false||x.publication_authority!==false||!count(x.event_count)||!['local_chain_only','external_checkpoint_prefix_match'].includes(x.verification))return false;
+ if(x.verification==='local_chain_only'?x.checkpoint_seq!==null:!count(x.checkpoint_seq)||x.checkpoint_seq<1||x.checkpoint_seq>x.event_count)return false;
+ if(!keys(x.counts,'info warning high critical')||!Object.values(x.counts).every(count)||Object.values(x.counts).reduce((a,b)=>a+b,0)!==x.event_count)return false;
+ if(!x.sources||typeof x.sources!=='object'||Array.isArray(x.sources)||!Object.entries(x.sources).every(([k,v])=>Object.hasOwn(auditTypes,k)&&count(v)&&v>0)||Object.values(x.sources).reduce((a,b)=>a+b,0)!==x.event_count)return false;
+ const a=x.recent_alerts;
+ if(!Array.isArray(a)||a.length!==Math.min(20,x.counts.high+x.counts.critical)||!a.every(e=>keys(e,'source event severity at subject_ref package_ref')&&Object.hasOwn(auditTypes,e.source)&&Object.hasOwn(auditTypes[e.source],e.event)&&auditTypes[e.source][e.event]===e.severity&&['high','critical'].includes(e.severity)&&Number.isInteger(e.at)&&n(e.at,4102444800)&&ref(e.subject_ref)&&(e.package_ref===null||ref(e.package_ref))))return false;
+ return ['high','critical'].every(l=>a.filter(e=>e.severity===l).length<=x.counts[l])&&Object.keys(auditTypes).every(k=>a.filter(e=>e.source===k).length<=(x.sources[k]||0));
+}
+function renderAudit(){
+ const d=auditData;const age=d?(Date.now()-Date.parse(d.captured_at))/1000:null;
+ $('securityTitle').textContent=T('보안 관리 센터','Security Center');
+ $('securityNotice').textContent=T('독립 감사 요약 파일만 조회합니다. 브라우저는 HMAC이나 파일 출처를 재검증하지 않습니다.','Offline audit summary only. The browser does not reverify the HMAC or file provenance.');
+ $('auditLabel').textContent=T('감사 요약 JSON','Audit summary JSON');$('auditClear').textContent=T('초기화','Clear');
+ $('auditStatus').textContent=auditError?T('잘못된 감사 요약 — 표시하지 않음','Invalid audit summary — hidden'):!d?T('보안 이벤트 미수집 — 위험 상태를 알 수 없음','No audit data — risk unknown'):T('가져온 요약 (미인증): ','Imported summary (untrusted): ')+d.captured_at+(age>300?T(' · 오래된 정보',' · stale'):age< -60?T(' · 시간 확인 필요',' · clock mismatch'):'');
+ $('auditStatus').className=auditError||!d||age>300||age< -60?'warn':'';
+ $('auditMetrics').replaceChildren(...levels.map(l=>{const card=node('div',undefined,'metric');card.append(node('small',l.toUpperCase()),node('strong',d?String(d.counts[l]):'—',l==='critical'&&d?.counts[l]>0?'warn':''));return card}));
+ const verification=d?(d.verification==='local_chain_only'?T('로컬 연쇄 검사만 보고됨','Local chain check reported'):T('외부 체크포인트 일치 보고됨','Checkpoint prefix match reported')):'—';
+ $('auditSources').replaceChildren(...[[T('검증 보고 상태','Reported verification'),verification],[T('총 이벤트','Total events'),d?String(d.event_count):'—'],...Object.keys(auditTypes).map(k=>[k,d&&Object.hasOwn(d.sources,k)?String(d.sources[k]):T('미수집','Not collected')])].flatMap(([k,v])=>[node('dt',k),node('dd',v)]));
+ $('alertsTitle').textContent=T('최근 위험 기록 (미해결 건수 아님)','Recent risk records (not open incidents)');
+ $('severityLabel').textContent=T('위험 등급','Severity');$('severityFilter').options[0].textContent=T('전체','All');
+ const tr=node('tr');for(const t of [T('시간 (UTC)','Time (UTC)'),'Source','Event','Severity','Package ref'])tr.append(node('th',t));$('alertsHead').replaceChildren(tr);
+ const rows=(d?.recent_alerts||[]).slice().reverse().filter(e=>$('severityFilter').value==='all'||e.severity===$('severityFilter').value);
+ $('alertsRows').replaceChildren(...rows.map(e=>{const row=node('tr');for(const v of [new Date(e.at*1000).toISOString(),e.source,e.event,e.severity,e.package_ref?.slice(0,12)??'—'])row.append(node('td',v));return row}));
+ $('auditLimit').textContent=T('최대 20개 위험 기록 · 누락된 원천 및 실패한 RPC의 기록은 확인할 수 없음 · 출시 승인 아님','Up to 20 risk records · source coverage and rejected RPC logs not certified · not release approval');
+}
 function render(){
  document.documentElement.lang=lang?'en':'ko';$('lang').textContent=lang?'한국어':'English';
  $('title').textContent=T('인프라 관리 센터','Infrastructure Center');$('intro').textContent=T('관리자가 수동으로 수집한 상태 스냅샷을 조회합니다. 실시간 연결이나 관리자 인증 기능은 없습니다.','Inspect a manually collected operator snapshot. No live connection or administrator authentication.');
@@ -49,8 +80,12 @@ function render(){
  const events=(d?.events||[]).slice().reverse().filter(e=>$('historyFilter').value==='all'||['failed','auto_rollback_verified','pre_health_failed'].includes(e.event));
  $('historyRows').replaceChildren(...events.map(e=>{const row=node('tr');for(const v of [e.at,e.event,e.commit?.slice(0,12)??'—'])row.append(node('td',v));return row}));
  $('historyNote').textContent=d?.state!=='observed'?T('배포 정보 미수집','No deployment data'):T('최근 최대 50건 · 수동 롤백은 일반 활성화 이벤트로 기록될 수 있음','Up to 50 recent events · manual rollback may appear as ordinary activation')+(d.history_partial?T(' · 일부 이력만 표시 / 누락 가능',' · partial history / possible omissions'):'')+' · '+T('제외된 행','Skipped rows')+': '+d.skipped;
+ renderAudit();
  $('footer').textContent=T('읽기 전용 오프라인 미리보기 · 배포, 롤백, 서버 설정 변경 기능 없음 · 공개 서비스 운영 승인 아님','Read-only offline preview · no deploy, rollback or host changes · not production approval');
 }
+$('severityFilter').onchange=renderAudit;
+$('auditClear').onclick=()=>{auditSelection++;auditData=null;auditError=false;$('auditFile').value='';renderAudit()};
+$('auditFile').onchange=async()=>{const id=++auditSelection;auditData=null;auditError=false;const f=$('auditFile').files[0];if(!f){renderAudit();return}try{if(f.size>32768)throw Error();const x=JSON.parse(await f.text());if(!validAudit(x))throw Error();if(id!==auditSelection)return;auditData=x}catch{if(id!==auditSelection)return;auditError=true}renderAudit()};
 $('historyFilter').onchange=render;
 $('lang').onclick=()=>{lang=1-lang;render()};
 $('clear').onclick=()=>{selection++;data=null;error=false;$('file').value='';render()};

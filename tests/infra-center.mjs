@@ -21,6 +21,14 @@ try{
   await load({...sample,schema:2,deployment:dep});await p.locator('#deployState').filter({hasText:'Manifest match'}).waitFor();assert.match(await p.locator('#deployState').textContent(),/Matches/);assert.equal(await p.locator('#historyRows tr').count(),2);
   await p.locator('#historyFilter').selectOption('risk');assert.equal(await p.locator('#historyRows tr').count(),1);assert.match(await p.locator('#historyRows').textContent(),/failed/);
   await load({...sample,schema:2,deployment:{...dep,events:[{...dep.events[0],error:'private text'}]}});await p.locator('#status').filter({hasText:'Invalid snapshot'}).waitFor();assert.equal(await p.locator('#historyRows tr').count(),0);
+  assert.match(await p.locator('#auditStatus').textContent(),/No audit data/);
+  const audit={schema:1,source:'offline_audit_summary',captured_at:sample.captured_at,verification:'local_chain_only',checkpoint_seq:null,event_count:2,counts:{info:0,warning:0,high:1,critical:1},sources:{quarantine:1,database:1},recent_alerts:[{source:'quarantine',event:'scan_detected',severity:'critical',at:100,subject_ref:'a'.repeat(64),package_ref:'b'.repeat(64)},{source:'database',event:'review_reject',severity:'high',at:101,subject_ref:'c'.repeat(64),package_ref:'b'.repeat(64)}],source_completeness:false,publication_authority:false};
+  const loadAudit=async x=>p.locator('#auditFile').setInputFiles({name:'audit.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(x))});
+  await loadAudit(audit);await p.locator('#auditStatus').filter({hasText:'Imported summary'}).waitFor();assert.equal(await p.locator('#alertsRows tr').count(),2);
+  await p.locator('#severityFilter').selectOption('critical');assert.equal(await p.locator('#alertsRows tr').count(),1);assert.match(await p.locator('#alertsRows').textContent(),/scan_detected/);
+  await loadAudit({...audit,counts:{...audit.counts,critical:2}});await p.locator('#auditStatus').filter({hasText:'Invalid audit summary'}).waitFor();assert.equal(await p.locator('#alertsRows tr').count(),0);
+  await loadAudit({...audit,recent_alerts:[{...audit.recent_alerts[0],detail:'PRIVATE'},audit.recent_alerts[1]]});await p.locator('#auditStatus').filter({hasText:'Invalid audit summary'}).waitFor();assert(!((await p.locator('body').textContent()).includes('PRIVATE')));
+  await p.locator('#auditClear').click();assert.match(await p.locator('#auditStatus').textContent(),/No audit data/);
   await p.locator('#clear').click();assert.match(await p.locator('#status').textContent(),/No snapshot/);
   assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
   console.log('PASS: offline snapshot import, schema rejection, stale state, language, clear, responsive',viewport.width);
