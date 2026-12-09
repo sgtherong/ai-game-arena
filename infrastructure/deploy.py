@@ -13,7 +13,7 @@ FILES = (
     "infra/center.html", "infra/center.css", "infra/center.js", "infra/incident.js",
     "infra/mcp.html", "infra/mcp.css", "infra/mcp.js",
     "infra/operations.html", "infra/operations.css", "infra/operations.js",
-    "infra/operations-incident.js", "infra/operations-playbooks.js",
+    "infra/operations-incident.js", "infra/operations-playbooks.js", "infra/operations-assistant.js",
     "help/center.html", "help/catalog.js", "help/center.css", "help/center.js", "practice/index.html", "practice/lab.css", "practice/lab.js",
 )
 OFFLINE = b"window.ARENA_CONFIG = {}; // Infrastructure preview: no Supabase connection.\n"
@@ -151,7 +151,7 @@ def health(directory):
     for p in (directory / "web").rglob("*"):
         if p.is_file() and hashlib.sha256(get(p.relative_to(directory / "web").as_posix())).hexdigest() != hashfile(p):
             raise RuntimeError("HTTP checksum mismatch: " + str(p))
-    for path in (".git/config","infrastructure/compose.yaml","supabase/schema/arena_v117_revenue_reconciliation.sql","manifest.json","tests/smoke.mjs","docs/README.md","infrastructure/snapshot.py","security/security_audit.py","security/export_audit_summary.py","infrastructure/database_catalog.sql","infrastructure/database_snapshot.py","infrastructure/resource_history.py","infrastructure/backup_recovery.py","infrastructure/backup_schedule.py","infrastructure/backup_summary.py","mcp_server/server.py","mcp_server/diagnostic.py","mcp_server/game_gateway.py","mcp_server/gateway.py","mcp_server/operations_report.py","mcp_server/operations_collect.py","infrastructure/backup_archive.py"):
+    for path in (".git/config","infrastructure/compose.yaml","supabase/schema/arena_v117_revenue_reconciliation.sql","manifest.json","tests/smoke.mjs","docs/README.md","infrastructure/snapshot.py","security/security_audit.py","security/export_audit_summary.py","infrastructure/database_catalog.sql","infrastructure/database_snapshot.py","infrastructure/resource_history.py","infrastructure/backup_recovery.py","infrastructure/backup_schedule.py","infrastructure/backup_summary.py","mcp_server/server.py","mcp_server/diagnostic.py","mcp_server/game_gateway.py","mcp_server/gateway.py","mcp_server/operations_report.py","mcp_server/operations_collect.py","infrastructure/backup_archive.py","mcp_server/operations_assistant.py"):
         try: get(path)
         except urllib.error.HTTPError as e:
             if e.code not in (403,404): raise

@@ -22,6 +22,7 @@ jobs:
           python3 -I -B tests/operations_report.py
           python3 -I -B tests/operations_collect.py
           python3 -I -B tests/backup_archive.py
+          python3 -I -B tests/operations_assistant.py
           systemd-analyze calendar '*-*-* *:00/5:00'
           systemd-analyze verify infrastructure/systemd/agn-operations-collector.service infrastructure/systemd/agn-operations-collector.timer
   management-browser:

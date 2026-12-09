@@ -12,7 +12,7 @@ import server
 import game_gateway as gg
 import gateway as g
 
-NAMES=tuple(n for n,_,_ in server.TOOLS)
+NAMES=tuple(t["name"] for t in server.tool_list("diagnostic"))
 REASONS=("operator_snapshot_not_connected","snapshot_not_connected","snapshot_from_future","snapshot_stale",
          "snapshot_invalid_or_unreadable","backup_inventory_unavailable","schedule_receipt_from_future",
          "live_review_data_not_connected","version_required","not_found_or_not_authorized","no_rows","probe_failed","review_source_not_authorized","none")

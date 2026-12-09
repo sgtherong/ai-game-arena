@@ -1,6 +1,6 @@
 'use strict';
 const $=id=>document.getElementById(id);
-let lang=window.AGNLanguage.get()==='en',report=null,error=false,selection=0;
+let lang=window.AGNLanguage.get()==='en',report=null,error=false,selection=0,assistantTopic=null,assistantUnsupported=false;
 const T=(ko,en)=>lang?en:ko;
 const keys=(x,k)=>x!==null&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).sort().join(' ')===k.split(' ').sort().join(' ');
 const utc=x=>typeof x==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(x)&&Number.isFinite(Date.parse(x))&&new Date(x).toISOString()===x.replace('Z','.000Z');
@@ -29,8 +29,39 @@ function metric(label,value){const n=node('div',undefined,'metric');n.append(nod
 function bar(label,value,max,cls='',detail){const wrap=node('div',undefined,'ops-bar'),l=node('label');l.append(node('span',label),node('span',detail??(value+' / '+max)));const p=node('progress',undefined,cls);p.max=max;p.value=value;p.setAttribute('aria-label',label);wrap.append(l,p);return wrap}
 function alert(level,text){const n=node('div',undefined,'ops-alert '+level);n.append(node('strong',level==='bad'?T('긴급','Critical'):level==='warn'?T('주의','Warning'):T('미확인','Unknown')),node('div',text));return n}
 function dl(id,items){$(id).replaceChildren(...items.flatMap(([k,v])=>[node('dt',k),node('dd',v)]))}
+function renderAssistant(){
+ const choices={overview:T('전체 상태','Overview'),services:T('서비스 상태','Services'),resources:T('메모리 상태','Resources'),backup:T('백업 상태','Backup'),priority:T('우선 점검','Priority'),mcp:T('MCP 상태','MCP')};
+ $('assistantTitle').textContent=T('운영 지원 도우미','Operations Assistant');
+ $('assistantNote').textContent=T('지원 질문만 처리하는 로컬 규칙 엔진입니다. 생성형 AI, 실시간 조회, 명령 실행 기능이 아닙니다.','Local rules for supported questions only. No generative AI, live queries or command execution.');
+ $('assistantLabel').textContent=T('운영 질문','Operations question');
+ $('assistantQuestion').placeholder=T('예: 백업 상태는?','e.g. Backup status?');
+ $('assistantAsk').textContent=T('조회','Ask');
+ if(!$('assistantTopics').children.length){
+  for(const k of Object.keys(choices)){const button=node('button',choices[k]);button.type='button';button.dataset.topic=k;button.onclick=()=>{assistantTopic=k;assistantUnsupported=false;renderAssistant()};$('assistantTopics').append(button)}
+ }else for(const button of $('assistantTopics').children)button.textContent=choices[button.dataset.topic];
+ for(const button of $('assistantTopics').children)button.setAttribute('aria-pressed',String(button.dataset.topic===assistantTopic&&!assistantUnsupported));
+ const out=$('assistantAnswer');
+ if(assistantUnsupported){out.replaceChildren(node('p',T('지원하지 않는 질문입니다. 위 항목을 선택하세요.','Unsupported question. Select a supported topic.')));return}
+ if(!assistantTopic){out.replaceChildren(node('p',T('질문 유형을 선택하거나 지원 질문을 입력하세요.','Select a topic or enter a supported question.')));return}
+ const a=window.OperationsAssistant.answer(assistantTopic,report);
+ const pieces=[node('strong',choices[assistantTopic]),node('p',T('가져온 시점의 정보 · 출처 미인증','Point-in-time import · unverified provenance'))];
+ const i=a.facts.infrastructure,b=a.facts.backup,m=a.facts.mcp;
+ const health={healthy:T('정상 관측','Observed healthy'),degraded:T('이상 관측','Observed degraded'),unknown:T('미확인','Unknown')};
+ if(i)pieces.push(node('p',T('활성 버전 / 서비스: ','Release / service: ')+(i.application??'—')+' / '+health[i.health]),node('p',T('가용 메모리 / 디스크: ','Available RAM / disk: ')+i.ram_available_mib+' / '+i.disk_free_mib+' MiB · '+i.captured_at));
+ if(b)pieces.push(node('p',T('백업: ','Backups: ')+b.count+' / 5 · '+T('남은 슬롯: ','Remaining: ')+b.remaining+' · '+T('무결성 실패: ','Integrity failures: ')+b.failed+' · '+b.captured_at));
+ if(m)pieces.push(node('p',T('MCP 진단 호출: ','MCP probes: ')+m.passed+' / '+m.registered+' · '+m.captured_at));
+ const levels={critical:'P1',high:'P2',warning:'P3',unknown:T('미확인','Unknown')};
+ for(const f of a.findings){const p=window.OperationsPlaybooks.get(f.id,lang);pieces.push(node('p',levels[f.severity]+' · '+p.title+' — '+p.action))}
+ if(a.more)pieces.push(node('p',T('추가 점검 사항: ','More findings: ')+a.more));
+ if(!a.findings.length)pieces.push(node('p',T('선택한 범위의 규칙 경고 없음. 전체 안전을 보장하지 않습니다.','No rule alerts in this scope. Not proof of overall safety.')));
+ pieces.push(node('small',T('자동 조치 없음 · 원인 미확정 · 예약 실행 및 외부 백업 별도 검증','No automatic action · root cause unconfirmed · timer and offsite backup require separate verification')));
+ out.replaceChildren(...pieces);
+}
+$('assistantForm').onsubmit=e=>{e.preventDefault();assistantTopic=window.OperationsAssistant.intent($('assistantQuestion').value);assistantUnsupported=assistantTopic===null;$('assistantQuestion').value='';renderAssistant()};
+
 function render(){
  document.documentElement.lang=lang?'en':'ko';$('lang').textContent=lang?'한국어':'English';
+ renderAssistant();
  const copy={infraLink:T('인프라 관리 센터','Infrastructure Center'),mcpLink:T('MCP 관리 센터','MCP Center'),title:T('AI 운영 센터','AI Operations Center'),intro:T('인프라 · 백업 · MCP 통합 관측 대시보드','Unified infrastructure, backup and MCP observations'),importTitle:T('운영 요약 불러오기','Import operations report'),importNote:T('정제된 JSON만 불러옵니다. 업로드하지 않으며 실시간 관제 또는 인증된 출처가 아닙니다.','Sanitized JSON only. No upload, live monitoring or authenticated provenance.'),fileLabel:T('운영 요약 JSON','Operations report JSON'),clear:T('초기화','Clear'),alertTitle:T('우선 점검 사항','Priority checks'),alertNote:T('관측 기반 규칙이며 AI 진단이나 장애 원인 확정이 아닙니다.','Observation rules only, not AI diagnosis or confirmed root cause.'),resourceTitle:T('서버 리소스','Host resources'),backupTitle:T('백업 보관 상태','Backup capacity'),backupNote:T('5세트 한도 · 자동 삭제 없음 · 수동 보관은 별도 관리자 승인 · 예약 실행 활성 여부는 미검증','5-set limit · no automatic deletion · manual archival requires operator approval · timer activation unverified'),serviceTitle:T('서비스 및 격리 관측','Service and isolation observations'),securityNote:T('전체 보안 감사 또는 RLS 검증 결과가 아닙니다.','Not a full security or RLS audit.'),mcpTitle:T('MCP 진단','MCP diagnostics'),mcpNote:T('해당 진단 실행의 호출 기록이며 실제 AI 연결이나 청구 내역을 증명하지 않습니다.','One diagnostic run; not evidence of actual AI integration or billing.'),footer:T('AI GAMENOVENT · 로컬 관측 전용 · 새로고침 시 초기화','AI GAMENOVENT · local observations only · cleared on reload')};
  for(const [k,v] of Object.entries(copy))$(k).textContent=v;
  const f=report&&fresh(report.captured_at,300);
@@ -63,7 +94,7 @@ function render(){
  dl('mcp',[[T('등록 도구','Registered tools'),m?String(m.registered):'—'],[T('진단 호출 통과','Probe passed'),m?m.passed+' / 6':'—'],[T('원격 연결','Remote access'),m?T('비활성','Disabled'):'—'],[T('유료 API 사용 (진단)','Paid API used (diagnostic)'),m?T('없음','None'):'—'],[T('관측 시각 (UTC)','Captured (UTC)'),m?.captured_at??'—']]);
 }
 $('file').onchange=async()=>{const n=++selection;report=null;error=false;render();const f=$('file').files[0];if(!f)return;try{if(f.size>16384)throw Error();const x=JSON.parse(await f.text());if(!valid(x))throw Error();if(n!==selection)return;report=x}catch{if(n!==selection)return;error=true}render()};
-$('clear').onclick=()=>{selection++;report=null;error=false;$('file').value='';render()};
+$('clear').onclick=()=>{selection++;report=null;error=false;assistantTopic=null;assistantUnsupported=false;$('assistantQuestion').value='';$('file').value='';render()};
 $('lang').onclick=()=>{lang=!lang;window.AGNLanguage.set(lang?'en':'ko');render()};
 $('incidentFilter').onchange=render;
 setInterval(()=>{if(report)render()},15000);

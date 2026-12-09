@@ -10,6 +10,7 @@ import sys
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parent))
 import gateway
 import game_gateway as gg
+import operations_assistant as oa
 
 PROTOCOL = "2025-11-25"
 VERSION = "1.2.4-client-pilot"
@@ -35,13 +36,17 @@ TOOLS = [
     ("infrastructure_status","Read a fresh, operator-supplied infrastructure snapshot; not live.",EMPTY),
     ("backup_status","Read a fresh, operator-supplied backup summary; timer activation not verified.",EMPTY),
 ]
+BASE_TOOLS = frozenset(n for n,_,_ in TOOLS)
+TOOLS.append(("operations_assess","Read-only rule-based operational assessment of local infrastructure and backup snapshots; no live timer or MCP diagnostic evidence.",
+    {"type":"object","properties":{"topic":{"type":"string","enum":list(oa.TOPICS)}},"additionalProperties":False}))
 SCHEMAS = {n:s for n,_,s in TOOLS}
 PUBLIC = frozenset(("platform_info","game_catalog","game_detail"))
 PROFILES = {
     "public": PUBLIC,
     "creator": PUBLIC | {"review_status"},
     "operator": PUBLIC | {"infrastructure_status","backup_status"},
-    "diagnostic": frozenset(SCHEMAS),
+    "diagnostic": BASE_TOOLS,
+    "operations": PUBLIC | {"infrastructure_status","backup_status","operations_assess"},
 }
 def tool_list(profile="diagnostic"):
     return [{"name":n,"description":d,"inputSchema":s,"annotations":{"readOnlyHint":True,"destructiveHint":False,"idempotentHint":True,"openWorldHint":False}} for n,d,s in TOOLS if n in PROFILES[profile]]
@@ -49,6 +54,8 @@ def result(data, error=False):
     return {"content":[{"type":"text","text":json.dumps(data,ensure_ascii=True,sort_keys=True)}],"isError":error}
 def valid_args(name, args):
     if not isinstance(args,dict):return False
+    if name=="operations_assess":
+        return not set(args)-{"topic"} and isinstance(args.get("topic","overview"),str) and args.get("topic","overview") in oa.TOPICS
     if name=="game_catalog":
         return not set(args)-{"query"} and isinstance(args.get("query",""),str) and len(args.get("query",""))<=80
     if name=="game_detail":
@@ -79,6 +86,8 @@ def call(name,args,snapshots=None):
         # real private review information to any AI process.
         if data.get("status")=="observed" and data.get("environment")!="synthetic":
             data={"status":"unavailable","reason":"review_source_not_authorized","live":False,"SQS":None,"CQS":None,"RQS":None}
+    elif name=="operations_assess":
+        data=oa.answer(args.get("topic","overview"),snapshots or {})
     elif name=="infrastructure_status":
         data=gateway.observe("infrastructure",(snapshots or {}).get("infrastructure"))
     else:
@@ -176,7 +185,7 @@ def main():
         p.error("A valid operator-selected review scope is required with a review snapshot")
     if hasattr(os,"geteuid") and os.geteuid()==0:
         p.error("Run as an unprivileged local user")
-    if a.profile not in ("operator","diagnostic") and (a.infra_snapshot or a.backup_snapshot):
+    if a.profile not in ("operator","diagnostic","operations") and (a.infra_snapshot or a.backup_snapshot):
         p.error("Infrastructure snapshots require operator profile")
     if a.profile not in ("creator","diagnostic") and (a.review_snapshot or a.review_scope):
         p.error("Review snapshots require creator profile")
