@@ -51,6 +51,30 @@ function renderAudit(){
  $('alertsRows').replaceChildren(...rows.map(e=>{const row=node('tr');for(const v of [new Date(e.at*1000).toISOString(),e.source,e.event,e.severity,e.package_ref?.slice(0,12)??'—'])row.append(node('td',v));return row}));
  $('auditLimit').textContent=T('최대 20개 위험 기록 · 누락된 원천 및 실패한 RPC의 기록은 확인할 수 없음 · 출시 승인 아님','Up to 20 risk records · source coverage and rejected RPC logs not certified · not release approval');
 }
+let dbData=null,dbError=false,dbSelection=0;
+const dbFields=['tables','rls_tables','views','functions','security_definer','ordinary_role_writable_tables'];
+const dbCount=v=>Number.isInteger(v)&&n(v,100000);
+function validDb(x){
+ if(!keys(x,'schema source environment captured_at migration_count schemas auth_storage_verified backup_restore_verified publication_authority')||x.schema!==1||x.source!=='postgres_catalog_query'||!['unclassified','hosted_catalog','disposable_replay'].includes(x.environment)||!utc(x.captured_at)||(x.migration_count!==null&&!dbCount(x.migration_count))||x.auth_storage_verified!==false||x.backup_restore_verified!==false||x.publication_authority!==false)return false;
+ return Array.isArray(x.schemas)&&x.schemas.length===2&&x.schemas.map(r=>r?.schema_name).sort().join(',')==='arena_internal,public'&&x.schemas.every(r=>keys(r,'schema_name '+dbFields.join(' '))&&dbFields.every(k=>dbCount(r[k]))&&r.rls_tables<=r.tables&&r.security_definer<=r.functions&&r.ordinary_role_writable_tables<=r.tables);
+}
+function renderDb(){
+ const d=dbData,age=d?(Date.now()-Date.parse(d.captured_at))/1000:null;
+ $('dbTitle').textContent=T('데이터베이스 관리 센터','Database Center');
+ $('dbNotice').textContent=T('읽기 전용 카탈로그 요약 · 현재 연결 상태가 아닌 수집 시점의 정보입니다. 환경 분류 및 마이그레이션 수는 제공자가 지정하며 출처는 인증되지 않습니다.','Read-only catalog summary at capture time, not live connectivity. Environment and migration count are operator labels; provenance is unverified.');
+ $('dbLabel').textContent=T('DB 카탈로그 JSON','DB catalog JSON');$('dbClear').textContent=T('초기화','Clear');
+ $('dbStatus').textContent=dbError?T('잘못된 DB 요약 — 표시하지 않음','Invalid database summary — hidden'):!d?T('DB 정보 미수집 — 현재 상태 미확인','No database data — status unknown'):T('가져온 카탈로그 (미인증): ','Imported catalog (untrusted): ')+d.captured_at+(age>300?T(' · 오래된 정보',' · stale'):age< -60?T(' · 시간 확인 필요',' · clock mismatch'):'');
+ $('dbStatus').className=dbError||!d||age>300||age< -60?'warn':'';
+ const sum=k=>d?d.schemas.reduce((a,r)=>a+r[k],0):null;
+ const table=sum('tables'),rls=sum('rls_tables');
+ const metrics=[[T('테이블','Tables'),table],[T('RLS 적용','RLS enabled'),d?rls+' / '+table:null],[T('함수','Functions'),sum('functions')],[T('일반 역할 직접 쓰기 가능 테이블','Ordinary-role writable tables'),sum('ordinary_role_writable_tables')]];
+ $('dbMetrics').replaceChildren(...metrics.map(([k,v])=>{const c=node('div',undefined,'metric');c.append(node('small',k),node('strong',v==null?'—':String(v)));return c}));
+ const env=d?({unclassified:T('미분류','Unclassified'),hosted_catalog:T('운영 DB 카탈로그 (제공자 분류)','Hosted catalog (operator label)'),disposable_replay:T('독립 복원 DB (제공자 분류)','Disposable replay (operator label)')}[d.environment]):'—';
+ $('dbDetails').replaceChildren(...[[T('환경','Environment'),env],[T('마이그레이션 수','Migration count'),d?.migration_count==null?T('미수집','Not collected'):String(d.migration_count)],[T('Auth / Storage 통합','Auth / Storage integration'),T('미검증','Not verified')],[T('실제 백업 복구','Backup restore'),T('미검증','Not verified')]].flatMap(([k,v])=>[node('dt',k),node('dd',v)]));
+ const head=node('tr');for(const h of ['Schema',T('테이블','Tables'),'RLS','Views','Functions','SECURITY DEFINER',T('직접 쓰기','Direct writes')])head.append(node('th',h));$('dbHead').replaceChildren(head);
+ $('dbRows').replaceChildren(...['public','arena_internal'].map(k=>{const r=d?.schemas.find(v=>v.schema_name===k),tr=node('tr');for(const v of [k,...dbFields.map(f=>r?.[f]??'—')])tr.append(node('td',String(v)));return tr}));
+ $('dbLimit').textContent=T('RLS 활성화 및 테이블 권한 통계는 RPC, 열 단위 권한, 뷰, 세션, 정책 및 실제 사용자 접근 검증을 대체하지 않습니다. 출시 승인 아님.','RLS and table grants do not verify RPCs, column privileges, views, sessions, policies or real user access. Not release approval.');
+}
 function render(){
  document.documentElement.lang=lang?'en':'ko';$('lang').textContent=lang?'한국어':'English';
  $('title').textContent=T('인프라 관리 센터','Infrastructure Center');$('intro').textContent=T('관리자가 수동으로 수집한 상태 스냅샷을 조회합니다. 실시간 연결이나 관리자 인증 기능은 없습니다.','Inspect a manually collected operator snapshot. No live connection or administrator authentication.');
@@ -81,8 +105,11 @@ function render(){
  $('historyRows').replaceChildren(...events.map(e=>{const row=node('tr');for(const v of [e.at,e.event,e.commit?.slice(0,12)??'—'])row.append(node('td',v));return row}));
  $('historyNote').textContent=d?.state!=='observed'?T('배포 정보 미수집','No deployment data'):T('최근 최대 50건 · 수동 롤백은 일반 활성화 이벤트로 기록될 수 있음','Up to 50 recent events · manual rollback may appear as ordinary activation')+(d.history_partial?T(' · 일부 이력만 표시 / 누락 가능',' · partial history / possible omissions'):'')+' · '+T('제외된 행','Skipped rows')+': '+d.skipped;
  renderAudit();
+ renderDb();
  $('footer').textContent=T('읽기 전용 오프라인 미리보기 · 배포, 롤백, 서버 설정 변경 기능 없음 · 공개 서비스 운영 승인 아님','Read-only offline preview · no deploy, rollback or host changes · not production approval');
 }
+$('dbClear').onclick=()=>{dbSelection++;dbData=null;dbError=false;$('dbFile').value='';renderDb()};
+$('dbFile').onchange=async()=>{const id=++dbSelection;dbData=null;dbError=false;const f=$('dbFile').files[0];if(!f){renderDb();return}try{if(f.size>16384)throw Error();const x=JSON.parse(await f.text());if(!validDb(x))throw Error();if(id!==dbSelection)return;dbData=x}catch{if(id!==dbSelection)return;dbError=true}renderDb()};
 $('severityFilter').onchange=renderAudit;
 $('auditClear').onclick=()=>{auditSelection++;auditData=null;auditError=false;$('auditFile').value='';renderAudit()};
 $('auditFile').onchange=async()=>{const id=++auditSelection;auditData=null;auditError=false;const f=$('auditFile').files[0];if(!f){renderAudit();return}try{if(f.size>32768)throw Error();const x=JSON.parse(await f.text());if(!validAudit(x))throw Error();if(id!==auditSelection)return;auditData=x}catch{if(id!==auditSelection)return;auditError=true}renderAudit()};

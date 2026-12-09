@@ -29,6 +29,15 @@ try{
   await loadAudit({...audit,counts:{...audit.counts,critical:2}});await p.locator('#auditStatus').filter({hasText:'Invalid audit summary'}).waitFor();assert.equal(await p.locator('#alertsRows tr').count(),0);
   await loadAudit({...audit,recent_alerts:[{...audit.recent_alerts[0],detail:'PRIVATE'},audit.recent_alerts[1]]});await p.locator('#auditStatus').filter({hasText:'Invalid audit summary'}).waitFor();assert(!((await p.locator('body').textContent()).includes('PRIVATE')));
   await p.locator('#auditClear').click();assert.match(await p.locator('#auditStatus').textContent(),/No audit data/);
+  assert.match(await p.locator('#dbStatus').textContent(),/No database data/);
+  const dbrow=schema_name=>({schema_name,tables:2,rls_tables:1,views:1,functions:3,security_definer:1,ordinary_role_writable_tables:1});
+  const db={schema:1,source:'postgres_catalog_query',environment:'disposable_replay',captured_at:sample.captured_at,migration_count:24,schemas:[dbrow('public'),dbrow('arena_internal')],auth_storage_verified:false,backup_restore_verified:false,publication_authority:false};
+  const loadDb=async x=>p.locator('#dbFile').setInputFiles({name:'catalog.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(x))});
+  await loadDb(db);await p.locator('#dbStatus').filter({hasText:'Imported catalog'}).waitFor();assert.match(await p.locator('#dbDetails').textContent(),/Disposable replay/);assert.match(await p.locator('#dbMetrics').textContent(),/2 \/ 4/);
+  await loadDb({...db,environment:'hosted_catalog',migration_count:null});await p.locator('#dbDetails').filter({hasText:'Hosted catalog'}).waitFor();assert.match(await p.locator('#dbDetails').textContent(),/Not collected/);
+  await loadDb({...db,schemas:[dbrow('public'),dbrow('public')]});await p.locator('#dbStatus').filter({hasText:'Invalid database summary'}).waitFor();
+  await loadDb({...db,backup_restore_verified:true});await p.locator('#dbStatus').filter({hasText:'Invalid database summary'}).waitFor();
+  await p.locator('#dbClear').click();assert.match(await p.locator('#dbStatus').textContent(),/No database data/);
   await p.locator('#clear').click();assert.match(await p.locator('#status').textContent(),/No snapshot/);
   assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
   console.log('PASS: offline snapshot import, schema rejection, stale state, language, clear, responsive',viewport.width);
