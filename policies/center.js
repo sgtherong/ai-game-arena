@@ -8,7 +8,7 @@ const labels={
  submit:["Send for review","검토 요청"],approve:["Approve review","검토 승인"],reject:["Return to draft","초안 반려"],publish:["Simulate publication","모의 게시"],ack:["Record test acknowledgment","테스트 확인 기록"],reset:["Reset simulation","모의 기록 초기화"]
 };
 const params=new URLSearchParams(location.search);
-let lang=params.get("lang")==="ko"?1:0, selected=catalog.find(d=>"#"+d.id===location.hash)?.id||catalog[0].id;
+let lang=window.AGNLanguage.get()==="ko"?1:0, selected=catalog.find(d=>"#"+d.id===location.hash)?.id||catalog[0].id;
 let sandbox=new Map(), events=[];
 const t=(en,ko)=>lang?ko:en;
 const l=pair=>pair[lang];
@@ -70,7 +70,7 @@ function render(){
  $("lab-note").textContent=t("This is an unauthenticated, memory-only demonstration of review, publication and acknowledgment. It does not publish a policy, record legal consent, use your account, or transmit any data. Reload clears the test history.","검토·게시·확인 절차를 체험하는 비인증 메모리 전용 모의 기능입니다. 실제 정책 게시, 법적 동의 기록, 계정 사용 및 데이터 전송은 하지 않습니다. 새로고침하면 테스트 기록이 삭제됩니다.");
  $("footer").textContent=t("AI GAMENOVENT · LATIS GAME HUB · Draft policy catalog v1.1.9","AI GAMENOVENT · LATIS GAME HUB · 정책 초안 목록 v1.1.9");renderList();
 }
-$("language").addEventListener("click",()=>{lang=1-lang;const u=new URL(location.href);u.searchParams.set("lang",lang?"ko":"en");history.replaceState(null,"",u);render();});
+$("language").addEventListener("click",()=>{lang=1-lang;window.AGNLanguage.set(lang?"ko":"en");const u=new URL(location.href);u.searchParams.delete("lang");history.replaceState(null,"",u);render();});
 $("search").addEventListener("input",renderList);$("category").addEventListener("change",renderList);
 window.addEventListener("hashchange",()=>{const d=catalog.find(x=>"#"+x.id===location.hash);if(d){selected=d.id;$("search").value="";$("category").value="all";renderList();}});
 render();

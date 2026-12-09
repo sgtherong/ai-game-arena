@@ -1,6 +1,6 @@
 'use strict';
 const $=id=>document.getElementById(id);
-let lang=0,data=null,error=false,selection=0;
+let lang=window.AGNLanguage.get()==='en'?1:0,data=null,error=false,selection=0;
 const T=(ko,en)=>lang?en:ko;
 const keys=(x,k)=>x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).sort().join(',')===k.split(' ').sort().join(',');
 const n=(v,max=1e9)=>typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=max;
@@ -223,7 +223,7 @@ $('severityFilter').onchange=renderAudit;
 $('auditClear').onclick=()=>{auditSelection++;auditData=null;auditError=false;$('auditFile').value='';renderAudit();renderIncidents()};
 $('auditFile').onchange=async()=>{const id=++auditSelection;auditData=null;auditError=false;const f=$('auditFile').files[0];if(!f){renderAudit();renderIncidents();return}try{if(f.size>32768)throw Error();const x=JSON.parse(await f.text());if(!validAudit(x))throw Error();if(id!==auditSelection)return;auditData=x}catch{if(id!==auditSelection)return;auditError=true}renderAudit();renderIncidents()};
 $('historyFilter').onchange=render;
-$('lang').onclick=()=>{lang=1-lang;render()};
+$('lang').onclick=()=>{lang=1-lang;window.AGNLanguage.set(lang?'en':'ko');render()};
 $('clear').onclick=()=>{selection++;data=null;error=false;$('file').value='';render()};
 $('file').onchange=async()=>{const id=++selection;data=null;error=false;const file=$('file').files[0];if(!file){render();return}try{if(file.size>65536)throw Error();const x=JSON.parse(await file.text());if(!valid(x))throw Error();if(id!==selection)return;data=x}catch{if(id!==selection)return;error=true}render()};
 render();setInterval(render,30000);

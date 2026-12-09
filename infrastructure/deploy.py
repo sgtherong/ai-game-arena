@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 P = pathlib.Path
 FILES = (
     "index.html", "config.js", "arena-sdk.js", "sitemap.xml",
-    "assets/gamenovent-logo.svg", "assets/gamenovent-mark.svg",
+    "assets/gamenovent-logo.svg", "assets/gamenovent-mark.svg", "assets/language.js", "assets/game-landing-language.js",
     "games/neon/index.html", "games/orbit/index.html", "games/tiles/index.html",
     "games/skyline-courier/index.html", "policies/privacy.html", "policies/submissions.html",
     "policies/terms.html", "policies/center.html", "policies/catalog.js",

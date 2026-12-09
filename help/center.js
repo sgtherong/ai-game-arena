@@ -2,7 +2,7 @@
 (()=>{
 const data=window.AGN_HELP_CATALOG,$=id=>document.getElementById(id),params=new URLSearchParams(location.search);
 const labels={player:["Players","이용자"],creator:["Creators","개발자"],operator:["Administrators","관리자"],business:["Revenue","수익·정산"],technical:["Technical overview","기술 개요"]};
-let lang=params.get("lang")==="ko"?1:0,selected=data.find(d=>"#"+d.id===location.hash)?.id||data[0].id;
+let lang=window.AGNLanguage.get()==="ko"?1:0,selected=data.find(d=>"#"+d.id===location.hash)?.id||data[0].id;
 const t=(en,ko)=>lang?ko:en,l=x=>x[lang],el=(tag,value)=>{const e=document.createElement(tag);if(value!==undefined)e.textContent=value;return e;},add=(host,tag,value,cls)=>{const e=el(tag,value);if(cls)e.className=cls;host.append(e);return e;};
 function link(host,text,url){const a=add(host,"a",text);a.href=url;return a;}
 function match(x,q){return !q||JSON.stringify(x).toLocaleLowerCase().includes(q);}
@@ -35,7 +35,7 @@ function render(){
  options("category",[["all",t("All topics","전체 주제")],...Object.entries(labels).map(([k,v])=>[k,l(v)])]);options("type",[["all",t("Guides + FAQs","가이드 + FAQ")],["guide",t("Guides only","가이드만")],["faq",t("FAQs only","FAQ만")]]);
  $("browse-title").textContent=t("Browse guides","가이드 찾아보기");$("faq-title").textContent=t("Frequently asked questions","자주 묻는 질문");$("footer").textContent=t("AI GAMENOVENT · LATIS GAME HUB · Help v1.2.0 · Updated 2026-12-08","AI GAMENOVENT · LATIS GAME HUB · 도움말 v1.2.0 · 개정 2026-12-08");renderResults();
 }
-$("language").onclick=()=>{lang=1-lang;const u=new URL(location.href);u.searchParams.set("lang",lang?"ko":"en");history.replaceState(null,"",u);render();};$("search").oninput=renderResults;$("category").onchange=renderResults;$("type").onchange=renderResults;
+$("language").onclick=()=>{lang=1-lang;window.AGNLanguage.set(lang?"ko":"en");const u=new URL(location.href);u.searchParams.delete("lang");history.replaceState(null,"",u);render();};$("search").oninput=renderResults;$("category").onchange=renderResults;$("type").onchange=renderResults;
 $("clear").onclick=()=>{$("search").value="";$("category").value="all";$("type").value="all";renderResults();};
 window.addEventListener("hashchange",()=>{const d=data.find(d=>"#"+d.id===location.hash);if(d){selected=d.id;$("search").value="";$("category").value="all";$("type").value="all";renderResults();}});
 render();
