@@ -3,7 +3,10 @@ import datetime as dt,json,os,pathlib,pwd,sys,tempfile,unittest
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(ROOT/"security/admin-access"),str(ROOT/"tests")]
 from mcp_gateway import infra,backup,gateway
-import dashboard_bridge as b
+import importlib.util
+spec=importlib.util.spec_from_file_location("agn_dashboard_bridge",ROOT/"security/admin-access/dashboard_bridge.py")
+b=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(b)
 class Bridge(unittest.TestCase):
     def setUp(self):
         self.assertEqual(os.geteuid(),0)
