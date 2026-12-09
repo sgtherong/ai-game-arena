@@ -6,9 +6,10 @@ import pathlib
 import sys
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parent))
 import gateway
+import game_gateway as gg
 
 PROTOCOL = "2025-11-25"
-VERSION = "1.2.4-gateway-pilot"
+VERSION = "1.2.4-game-gateway-pilot"
 MAX_LINE = 16384
 GAMES = (
     {"id":"neon","name":"Neon Drift","genre":"Arcade","kind":"built-in demo"},
@@ -17,12 +18,14 @@ GAMES = (
 )
 EMPTY = {"type":"object","properties":{},"additionalProperties":False}
 QUERY = {"type":"object","properties":{"query":{"type":"string","maxLength":80}},"additionalProperties":False}
-GAME = {"type":"object","properties":{"game_id":{"type":"string","enum":[g["id"] for g in GAMES]}},"required":["game_id"],"additionalProperties":False}
+GAME_ID={"type":"string","pattern":gg.GAME_ID.pattern.replace("\\Z","$"),"maxLength":80}
+GAME={"type":"object","properties":{"game_id":GAME_ID},"required":["game_id"],"additionalProperties":False}
+REVIEW={"type":"object","properties":{"game_id":GAME_ID,"version_id":{"type":"string","pattern":gg.UUID.pattern.replace("\\Z","$")}},"required":["game_id"],"additionalProperties":False}
 TOOLS = [
     ("platform_info","Local MCP capabilities; not a live release observation.",EMPTY),
-    ("game_catalog","Search only the three built-in offline demos; not the live catalog.",QUERY),
-    ("game_detail","Read a built-in offline demo by ID.",GAME),
-    ("review_status","Report availability of review data for a built-in demo; no live scores.",GAME),
+    ("game_catalog","Search approved active games in a supplied public snapshot, or built-in demos if disconnected.",QUERY),
+    ("game_detail","Read public game detail in a supplied snapshot, or built-in demo.",GAME),
+    ("review_status","Read exact-version review summary from a local operator-selected owner scope; not live.",REVIEW),
     ("infrastructure_status","Read a fresh, operator-supplied infrastructure snapshot; not live.",EMPTY),
     ("backup_status","Read a fresh, operator-supplied backup summary; timer activation not verified.",EMPTY),
 ]
@@ -35,21 +38,30 @@ def valid_args(name, args):
     if not isinstance(args,dict):return False
     if name=="game_catalog":
         return not set(args)-{"query"} and isinstance(args.get("query",""),str) and len(args.get("query",""))<=80
-    if name in ("game_detail","review_status"):
-        return set(args)=={"game_id"} and args["game_id"] in [g["id"] for g in GAMES]
+    if name=="game_detail":
+        return set(args)=={"game_id"} and gg.valid_id(args["game_id"],gg.GAME_ID)
+    if name=="review_status":
+        return "game_id" in args and not set(args)-{"game_id","version_id"} and gg.valid_id(args["game_id"],gg.GAME_ID) and ("version_id" not in args or gg.valid_id(args["version_id"],gg.UUID))
     return not args
 def call(name,args,snapshots=None):
     if not isinstance(name,str) or name not in SCHEMAS:return result({"error":"unknown_tool"},True)
     if not valid_args(name,args):return result({"error":"invalid_arguments"},True)
     if name=="platform_info":
         data={"server_version":VERSION,"transport":"stdio","protocol":PROTOCOL,"mode":"offline-pilot","production_access":False,"write_access":False}
+    elif name=="game_catalog" and (snapshots or {}).get("catalog") is not None:
+        data=gg.catalog(snapshots["catalog"],query=args.get("query",""))
     elif name=="game_catalog":
         q=args.get("query","").casefold().strip()
         data={"source":"built_in_demo_catalog","live":False,"games":[g for g in GAMES if q in (g["id"]+" "+g["name"]+" "+g["genre"]).casefold()]}
     elif name=="game_detail":
-        data={"source":"built_in_demo_catalog","live":False,"game":next(g for g in GAMES if g["id"]==args["game_id"])}
+        if (snapshots or {}).get("catalog") is not None:
+            data=gg.catalog(snapshots["catalog"],game_id=args["game_id"])
+        else:
+            row=next((g for g in GAMES if g["id"]==args["game_id"]),None)
+            data={"source":"built_in_demo_catalog","live":False,"game":row}
+            if row is None:data["status"]="not_found"
     elif name=="review_status":
-        data={"game_id":args["game_id"],"status":"unavailable","reason":"live_review_data_not_connected","SQS":None,"CQS":None,"RQS":None}
+        data=gg.reviews((snapshots or {}).get("reviews"),(snapshots or {}).get("scope"),args)
     elif name=="infrastructure_status":
         data=gateway.observe("infrastructure",(snapshots or {}).get("infrastructure"))
     else:
@@ -110,8 +122,13 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--infra-snapshot",type=pathlib.Path)
     p.add_argument("--backup-snapshot",type=pathlib.Path)
+    p.add_argument("--catalog-snapshot",type=pathlib.Path)
+    p.add_argument("--review-snapshot",type=pathlib.Path)
+    p.add_argument("--review-scope")
     a=p.parse_args()
-    session=Session({"infrastructure":a.infra_snapshot,"backup":a.backup_snapshot})
+    if bool(a.review_snapshot)!=bool(a.review_scope) or (a.review_scope and not gg.valid_id(a.review_scope,gg.UUID)):
+        p.error("A valid operator-selected review scope is required with a review snapshot")
+    session=Session({"infrastructure":a.infra_snapshot,"backup":a.backup_snapshot,"catalog":a.catalog_snapshot,"reviews":a.review_snapshot,"scope":a.review_scope})
     while True:
         line=sys.stdin.buffer.readline(MAX_LINE+1)
         if not line:break
