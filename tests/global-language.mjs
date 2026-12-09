@@ -33,7 +33,16 @@ try{
   await p.locator('#help-center-link120').click();await check(p,'en');
   await p.locator('#language').click();await check(p,'ko');
   await p.locator('#policy-link').click();await check(p,'ko');
-  for(const path of pages){await p.goto(base+path);await check(p,'ko')}
+  for(const path of pages){await p.goto(base+path);await check(p,'ko')
+   if(['','help/center.html','policies/center.html','infra/center.html'].includes(path)){
+    const visual=await p.evaluate(()=>({focus:getComputedStyle(document.documentElement).getPropertyValue('--agn-focus').trim(),overflow:document.documentElement.scrollWidth-innerWidth}));
+    assert.equal(visual.focus,'#91d5ff',path+' visual tokens');
+    assert(visual.overflow<=2,path+' horizontal overflow '+visual.overflow);
+    const toggle=p.locator(path==='help/center.html'||path==='policies/center.html'?'#language':'#lang');
+    await toggle.focus();await p.keyboard.press('Tab');await p.keyboard.press('Shift+Tab');
+    assert.equal(await toggle.evaluate(el=>getComputedStyle(el).outlineStyle),'solid',path+' keyboard focus');
+   }
+  }
   await p.reload();await check(p,'ko');
   await p.locator('#landing-language').click();await check(p,'en');
   await p.goto(base+'help/center.html?lang=ko#deployment');await check(p,'en');
