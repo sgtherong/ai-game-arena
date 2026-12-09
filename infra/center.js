@@ -75,6 +75,53 @@ function renderDb(){
  $('dbRows').replaceChildren(...['public','arena_internal'].map(k=>{const r=d?.schemas.find(v=>v.schema_name===k),tr=node('tr');for(const v of [k,...dbFields.map(f=>r?.[f]??'—')])tr.append(node('td',String(v)));return tr}));
  $('dbLimit').textContent=T('RLS 활성화 및 테이블 권한 통계는 RPC, 열 단위 권한, 뷰, 세션, 정책 및 실제 사용자 접근 검증을 대체하지 않습니다. 출시 승인 아님.','RLS and table grants do not verify RPCs, column privileges, views, sessions, policies or real user access. Not release approval.');
 }
+const incidentLabels={
+ missing:['미수집','Missing','승인된 방식으로 스냅샷 수집','Collect an authorized snapshot'],
+ stale:['오래된 스냅샷','Stale snapshot','최신 정보 수집 후 재확인','Collect fresh evidence'],
+ clock_mismatch:['수집 시간 불일치','Clock mismatch','서버 및 수집 시간 확인','Check clock and capture time'],
+ ram_available_pct:['가용 RAM 부족','Low available RAM','프로세스별 사용량 확인','Inspect process memory'],
+ disk_free_pct:['가용 디스크 부족','Low free disk','사용량 및 보관 정책 확인','Review usage and retention'],
+ load_per_core:['코어당 평균 부하 증가','High load per core','CPU 및 I/O 상태 확인','Inspect CPU and I/O'],
+ swap_used:['Swap 사용 관측','Swap use observed','메모리 압박 여부 확인','Review memory pressure'],
+ http_unknown:['HTTP 응답 미확인','HTTP unknown','서버 내부 HTTP 재검증','Recheck loopback HTTP'],
+ http_non200:['HTTP 응답 이상','Unexpected HTTP status','서비스 로그와 상태 확인','Inspect service status and logs'],
+ container_unknown:['컨테이너 상태 미확인','Container unknown','읽기 전용 Docker 조회','Read-only Docker inspection'],
+ container_not_running:['컨테이너 미실행','Container not running','종료 원인 확인','Investigate exit cause'],
+ unhealthy:['Health 검사 실패','Unhealthy container','Health 로그 확인','Inspect health logs'],
+ health_unverified:['Health 미확인','Health unverified','상태 재수집','Recollect state'],
+ control_unknown:['보안 설정 미확인','Control unknown','설정 재확인','Recheck configuration'],
+ control_mismatch:['보안 설정 기준 불일치','Control mismatch','승인된 설정과 비교','Compare approved configuration'],
+ manifest_failed:['파일 무결성 검사 실패','Manifest check failed','배포 파일과 승인본 비교','Compare approved release'],
+ rollback_unknown:['이전 릴리스 미확인','Rollback candidate unknown','이전 릴리스 검증','Verify previous release'],
+ release_unknown:['HTTP 활성 버전 미확인','Active HTTP release unknown','release.json 재확인','Recheck release.json'],
+ release_mismatch:['활성 버전 불일치','Active release mismatch','배포 상태 비교','Compare deployment state'],
+ history_partial:['일부 배포 이력 미수집','Partial deployment history','전체 이력 별도 확인','Review full history separately'],
+ historical_failed:['과거 배포 실패','Historical deployment failure','이력 및 당시 조치 확인','Review historical response'],
+ historical_pre_health_failed:['과거 사전 Health 실패','Historical pre-health failure','이력 확인','Review history'],
+ historical_auto_rollback_verified:['과거 자동 복구 검증','Historical rollback verification','현재 상태 별도 검증','Verify current state separately'],
+ audit_partial:['감사 원천 완전성 미검증','Audit coverage unverified','누락 원천 및 인증 검토','Review source coverage and authentication'],
+ historical_security_events:['과거 위험 보안 이벤트','Historical security events','개별 기록 및 조치 확인','Review records and response'],
+ rls_gap:['RLS 미적용 테이블 관측','RLS coverage gap','정책과 환경 재검증','Verify policies and environment'],
+ direct_writes:['일반 역할 직접 쓰기 권한 관측','Ordinary-role write grants','권한 및 환경 재검증','Verify grants and environment'],
+ db_integration_unverified:['DB 통합 검증 미완료','DB integration unverified','Auth·Storage·복구 검증','Verify Auth, Storage and restore']
+};
+function renderIncidents(){
+ const result=IncidentRules.assess({host:data,audit:auditData,db:dbData});
+ $('incidentTitle').textContent=T('장애 및 위험 관리','Incident Center');
+ $('incidentNotice').textContent=T('가져온 자료 기반의 관측 결과입니다. 실제 장애 확정 또는 실시간 모니터링이 아닙니다.','Findings from imported evidence, not confirmed incidents or live monitoring.');
+ $('incidentMetrics').replaceChildren(...['critical','high','warning','unknown'].map(k=>{const c=node('div',undefined,'metric');c.append(node('small',k.toUpperCase()),node('strong',String(result.counts[k])));return c}));
+ $('incidentCoverage').textContent=T('수집 상태: ','Coverage: ')+Object.entries(result.coverage).map(([k,v])=>k+'='+v).join(' · ');
+ $('incidentLabel').textContent=T('분류','Classification');
+ ['전체','위험 관측','미확인','과거 이력'].forEach((v,i)=>$('incidentFilter').options[i].textContent=T(v,['All','Risk findings','Unknown','History'][i]));
+ const ht=node('tr');for(const x of [T('등급','Severity'),T('출처','Source'),T('관측 항목','Finding'),T('근거','Evidence'),T('권장 조치','Suggested check')])ht.append(node('th',x));$('incidentHead').replaceChildren(ht);
+ const filter=$('incidentFilter').value;
+ $('incidentRows').replaceChildren(...result.findings.filter(f=>filter==='all'||filter==='risk'&&['critical','high','warning'].includes(f.severity)||filter==='unknown'&&f.severity==='unknown'||filter==='info'&&f.severity==='info').map(f=>{
+   const label=incidentLabels[f.kind],row=node('tr');row.dataset.kind=f.kind;
+   for(const x of [f.severity.toUpperCase(),f.source,T(label[0],label[1]),[f.at,f.detail].filter(v=>v!=null).join(' · ')||'—',T(label[2],label[3])])row.append(node('td',x));
+   return row;
+ }));
+ $('incidentLimit').textContent=T('관측 건수이며 실제 미해결 사고 수가 아닙니다. 5분 초과 자료의 위험 신호는 미확인으로 분류합니다. 자동 조치·알림·저장 없음.','Counts are findings, not open incidents. Evidence older than 5 minutes is classified as unknown. No automatic actions, alerts or persistence.');
+}
 function render(){
  document.documentElement.lang=lang?'en':'ko';$('lang').textContent=lang?'한국어':'English';
  $('title').textContent=T('인프라 관리 센터','Infrastructure Center');$('intro').textContent=T('관리자가 수동으로 수집한 상태 스냅샷을 조회합니다. 실시간 연결이나 관리자 인증 기능은 없습니다.','Inspect a manually collected operator snapshot. No live connection or administrator authentication.');
@@ -106,13 +153,15 @@ function render(){
  $('historyNote').textContent=d?.state!=='observed'?T('배포 정보 미수집','No deployment data'):T('최근 최대 50건 · 수동 롤백은 일반 활성화 이벤트로 기록될 수 있음','Up to 50 recent events · manual rollback may appear as ordinary activation')+(d.history_partial?T(' · 일부 이력만 표시 / 누락 가능',' · partial history / possible omissions'):'')+' · '+T('제외된 행','Skipped rows')+': '+d.skipped;
  renderAudit();
  renderDb();
+ renderIncidents();
  $('footer').textContent=T('읽기 전용 오프라인 미리보기 · 배포, 롤백, 서버 설정 변경 기능 없음 · 공개 서비스 운영 승인 아님','Read-only offline preview · no deploy, rollback or host changes · not production approval');
 }
-$('dbClear').onclick=()=>{dbSelection++;dbData=null;dbError=false;$('dbFile').value='';renderDb()};
-$('dbFile').onchange=async()=>{const id=++dbSelection;dbData=null;dbError=false;const f=$('dbFile').files[0];if(!f){renderDb();return}try{if(f.size>16384)throw Error();const x=JSON.parse(await f.text());if(!validDb(x))throw Error();if(id!==dbSelection)return;dbData=x}catch{if(id!==dbSelection)return;dbError=true}renderDb()};
+$('incidentFilter').onchange=renderIncidents;
+$('dbClear').onclick=()=>{dbSelection++;dbData=null;dbError=false;$('dbFile').value='';renderDb();renderIncidents()};
+$('dbFile').onchange=async()=>{const id=++dbSelection;dbData=null;dbError=false;const f=$('dbFile').files[0];if(!f){renderDb();renderIncidents();return}try{if(f.size>16384)throw Error();const x=JSON.parse(await f.text());if(!validDb(x))throw Error();if(id!==dbSelection)return;dbData=x}catch{if(id!==dbSelection)return;dbError=true}renderDb();renderIncidents()};
 $('severityFilter').onchange=renderAudit;
-$('auditClear').onclick=()=>{auditSelection++;auditData=null;auditError=false;$('auditFile').value='';renderAudit()};
-$('auditFile').onchange=async()=>{const id=++auditSelection;auditData=null;auditError=false;const f=$('auditFile').files[0];if(!f){renderAudit();return}try{if(f.size>32768)throw Error();const x=JSON.parse(await f.text());if(!validAudit(x))throw Error();if(id!==auditSelection)return;auditData=x}catch{if(id!==auditSelection)return;auditError=true}renderAudit()};
+$('auditClear').onclick=()=>{auditSelection++;auditData=null;auditError=false;$('auditFile').value='';renderAudit();renderIncidents()};
+$('auditFile').onchange=async()=>{const id=++auditSelection;auditData=null;auditError=false;const f=$('auditFile').files[0];if(!f){renderAudit();renderIncidents();return}try{if(f.size>32768)throw Error();const x=JSON.parse(await f.text());if(!validAudit(x))throw Error();if(id!==auditSelection)return;auditData=x}catch{if(id!==auditSelection)return;auditError=true}renderAudit();renderIncidents()};
 $('historyFilter').onchange=render;
 $('lang').onclick=()=>{lang=1-lang;render()};
 $('clear').onclick=()=>{selection++;data=null;error=false;$('file').value='';render()};

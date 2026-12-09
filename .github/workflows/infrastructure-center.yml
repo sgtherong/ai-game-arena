@@ -30,6 +30,7 @@ jobs:
           node-version: '22'
       - run: npm install --no-save --no-package-lock playwright@1.51.1
       - run: npx playwright install --with-deps chromium
+      - run: node tests/incident-rules.mjs
       - run: node tests/infra-center.mjs
       - run: node tests/help-center.mjs
       - run: node tests/policy-center.mjs

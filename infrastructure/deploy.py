@@ -10,7 +10,7 @@ FILES = (
     "games/skyline-courier/index.html", "policies/privacy.html", "policies/submissions.html",
     "policies/terms.html", "policies/center.html", "policies/catalog.js",
     "policies/center.css", "policies/center.js",
-    "infra/center.html", "infra/center.css", "infra/center.js",
+    "infra/center.html", "infra/center.css", "infra/center.js", "infra/incident.js",
     "help/center.html", "help/catalog.js", "help/center.css", "help/center.js", "practice/index.html", "practice/lab.css", "practice/lab.js",
 )
 OFFLINE = b"window.ARENA_CONFIG = {}; // Infrastructure preview: no Supabase connection.\n"
