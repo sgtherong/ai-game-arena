@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 import datetime as dt,json,os,pathlib,pwd,sys,tempfile,unittest
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-sys.path[:0]=[str(ROOT/"tests"),str(ROOT/"security/admin-access")]
+sys.path[:0]=[str(ROOT/"security/admin-access"),str(ROOT/"tests")]
 from mcp_gateway import infra,backup,gateway
 import dashboard_bridge as b
 class Bridge(unittest.TestCase):
@@ -48,6 +48,15 @@ class Bridge(unittest.TestCase):
         import subprocess
         self.run_cycle(self.read)
         p=subprocess.run(["cat",str(self.feed/"report.json")],user=self.user.pw_uid,group=self.user.pw_gid,extra_groups=[],capture_output=True)
+        self.assertNotEqual(p.returncode,0)
+    def test_nginx_reader_group(self):
+        import subprocess
+        os.chown(self.feed,0,101)
+        b.cycle(self.runtime,self.source,self.feed,self.user.pw_uid,self.user.pw_gid,self.read,101)
+        p=subprocess.run(["cat",str(self.feed/"report.json")],user=101,group=101,extra_groups=[],capture_output=True)
+        self.assertEqual(p.returncode,0)
+        self.assertEqual(json.loads(p.stdout)["backup"]["count"],1)
+        p=subprocess.run(["touch",str(self.feed/"blocked")],user=101,group=101,extra_groups=[],capture_output=True)
         self.assertNotEqual(p.returncode,0)
     def test_unapproved_shape(self):
         with self.assertRaises(ValueError):b.publish(self.feed,{**b.unavailable(),"secret":"bad"},0)
