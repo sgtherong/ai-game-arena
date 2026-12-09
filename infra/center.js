@@ -122,6 +122,62 @@ function renderIncidents(){
  }));
  $('incidentLimit').textContent=T('관측 건수이며 실제 미해결 사고 수가 아닙니다. 5분 초과 자료의 위험 신호는 미확인으로 분류합니다. 자동 조치·알림·저장 없음.','Counts are findings, not open incidents. Evidence older than 5 minutes is classified as unknown. No automatic actions, alerts or persistence.');
 }
+let resourceData=null,resourceError=false,resourceSelection=0;
+const resFields='hour samples load_per_core_avg ram_available_pct_min disk_free_pct_min swap_used_mib_max legacy_healthy legacy_known preview_healthy preview_known';
+function validResource(x){
+ if(!keys(x,'schema source captured_at start end interval_seconds retention_days samples buckets continuous_uptime_verified')||x.schema!==1||x.source!=='local_resource_history'||!utc(x.captured_at)||!utc(x.start)||!utc(x.end)||x.interval_seconds!==300||x.retention_days!==30||x.continuous_uptime_verified!==false||!Number.isInteger(x.samples)||!n(x.samples,8640)||!Array.isArray(x.buckets)||x.buckets.length>721)return false;
+ const start=Date.parse(x.start)/1000,end=Date.parse(x.end)/1000,cap=Date.parse(x.captured_at)/1000;
+ if(start<0||end%300!==0||end-start!==30*86400-300||cap<end||cap>=end+300)return false;
+ let prior=-1,total=0;
+ for(const b of x.buckets){
+  if(!keys(b,resFields)||!utc(b.hour))return false;
+  const t=Date.parse(b.hour)/1000;
+  if(t%3600!==0||t<=prior||t<Math.floor(start/3600)*3600||t>Math.floor(end/3600)*3600||!Number.isInteger(b.samples)||b.samples<1||b.samples>12||!n(b.load_per_core_avg,100000)||!n(b.ram_available_pct_min,100)||!n(b.disk_free_pct_min,100)||!Number.isInteger(b.swap_used_mib_max)||!n(b.swap_used_mib_max))return false;
+  const available=(Math.min(t+3300,end)-Math.max(t,start))/300+1;
+  if(b.samples>available)return false;
+  for(const s of ['legacy','preview'])if(!Number.isInteger(b[s+'_healthy'])||!Number.isInteger(b[s+'_known'])||b[s+'_healthy']<0||b[s+'_healthy']>b[s+'_known']||b[s+'_known']>b.samples)return false;
+  prior=t;total+=b.samples;
+ }
+ return total===x.samples;
+}
+function resourceChart(label,rows,field,max,threshold,start,end){
+ const box=node('div',undefined,'metric');box.append(node('small',label));
+ if(!rows.length){box.append(node('p','—'));return box}
+ const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+ svg.setAttribute('viewBox','0 0 320 112');svg.setAttribute('class','trend-chart');svg.setAttribute('role','img');svg.setAttribute('aria-label',label);
+ function el(tag,attrs,text){const e=document.createElementNS(svg.namespaceURI,tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));if(text!=null)e.textContent=text;svg.append(e);return e}
+ el('line',{x1:30,y1:90,x2:310,y2:90,stroke:'#8295aa'});
+ el('line',{x1:30,y1:10,x2:30,y2:90,stroke:'#8295aa'});
+ el('text',{x:2,y:14,fill:'#9baec4','font-size':9},String(max));el('text',{x:12,y:90,fill:'#9baec4','font-size':9},'0');
+ const y=v=>90-80*v/max;
+ if(threshold!==null&&threshold<=max)el('line',{x1:30,y1:y(threshold),x2:310,y2:y(threshold),stroke:'#ffca83','stroke-dasharray':'4 4'});
+ for(const b of rows)el('circle',{cx:30+280*(Date.parse(b.hour)-start)/Math.max(1,end-start),cy:y(b[field]),r:2,fill:'#b7ea91'});
+ el('text',{x:30,y:105,fill:'#9baec4','font-size':9},new Date(start).toISOString().slice(5,10));
+ el('text',{x:285,y:105,fill:'#9baec4','font-size':9},new Date(end).toISOString().slice(5,10));
+ box.append(svg);return box;
+}
+function renderResource(){
+ const d=resourceData;
+ $('resourceTitle').textContent=T('서버 자원 이력','Resource History');
+ $('resourceNotice').textContent=T('5분 단위 로컬 관측을 시간별로 집계합니다. 실시간 모니터링이 아니며 누락 시간은 보간하지 않습니다.','Hourly aggregation of five-minute local observations. Not live monitoring; gaps are not interpolated.');
+ $('resourceLabel').textContent=T('자원 이력 JSON','Resource history JSON');$('resourceClear').textContent=T('초기화','Clear');
+ const age=d?(Date.now()-Date.parse(d.captured_at))/1000:null;
+ $('resourceStatus').textContent=resourceError?T('잘못된 이력 — 표시하지 않음','Invalid resource history — hidden'):!d?T('자원 이력 미수집','No resource history'):T('가져온 이력 (미인증): ','Imported history (untrusted): ')+d.captured_at+(age>300?T(' · 오래된 정보',' · stale'):age< -60?T(' · 시간 확인 필요',' · clock mismatch'):'');
+ $('rangeLabel').textContent=T('조회 기간','Period');
+ // Filter relative to capture time, never to an implied live clock.
+ const end=d?Math.floor(Date.parse(d.end)/3600000)*3600000:0,hours=Number($('resourceRange').value),start=end-(hours-1)*3600000;
+ const rows=(d?.buckets||[]).filter(b=>Date.parse(b.hour)>=start&&Date.parse(b.hour)<=end);
+ const total=rows.reduce((a,b)=>a+b.samples,0);
+ const ratio=s=>{const known=rows.reduce((a,b)=>a+b[s+'_known'],0),good=rows.reduce((a,b)=>a+b[s+'_healthy'],0);return known?good+'/'+known+' ('+(100*good/known).toFixed(1)+'%)':'—'};
+ const m=[[T('수집 표본','Observed samples'),d?total:'—'],[T('Legacy 정상 관측 / 확인 가능','Legacy healthy / known'),ratio('legacy')],[T('Preview 정상 관측 / 확인 가능','Preview healthy / known'),ratio('preview')],[T('관측 시간 구간','Observed hourly buckets'),d?rows.length+' / '+hours:'—']];
+ $('resourceMetrics').replaceChildren(...m.map(([k,v])=>{const b=node('div',undefined,'metric');b.append(node('small',k),node('strong',String(v)));return b}));
+ const maxLoad=Math.max(2,...rows.map(r=>Math.ceil(r.load_per_core_avg)));
+ $('resourceCharts').replaceChildren(resourceChart(T('코어당 평균 부하','Mean load per core'),rows,'load_per_core_avg',maxLoad,1,start,end),resourceChart(T('최저 가용 RAM %','Minimum available RAM %'),rows,'ram_available_pct_min',100,20,start,end),resourceChart(T('최저 가용 디스크 %','Minimum free disk %'),rows,'disk_free_pct_min',100,20,start,end),resourceChart(T('최대 Swap MiB','Maximum swap MiB'),rows,'swap_used_mib_max',Math.max(1,...rows.map(r=>r.swap_used_mib_max)),null,start,end));
+ const tr=node('tr');for(const k of [T('시간 UTC','Hour UTC'),T('표본','Samples'),'Load/core','RAM min %','Disk min %','Swap max MiB','Legacy good/known','Preview good/known'])tr.append(node('th',k));$('resourceHead').replaceChildren(tr);
+ $('resourceRows').replaceChildren(...rows.slice().reverse().slice(0,48).map(b=>{const tr=node('tr');for(const v of [b.hour,b.samples,b.load_per_core_avg,b.ram_available_pct_min,b.disk_free_pct_min,b.swap_used_mib_max,b.legacy_healthy+'/'+b.legacy_known,b.preview_healthy+'/'+b.preview_known])tr.append(node('td',String(v)));return tr}));
+ $('resourceLimit').textContent=T('그래프는 관측된 시간만 표시 · 표는 최근 최대 48시간 구간 · 정상 관측 비율은 연속 가동률(SLA)이 아님 · 예약 수집 여부는 확인되지 않음','Charts show observed hours only; table shows up to 48 latest buckets. Healthy observation ratio is not continuous uptime/SLA. Scheduling status unverified.');
+}
+
 function render(){
  document.documentElement.lang=lang?'en':'ko';$('lang').textContent=lang?'한국어':'English';
  $('title').textContent=T('인프라 관리 센터','Infrastructure Center');$('intro').textContent=T('관리자가 수동으로 수집한 상태 스냅샷을 조회합니다. 실시간 연결이나 관리자 인증 기능은 없습니다.','Inspect a manually collected operator snapshot. No live connection or administrator authentication.');
@@ -154,8 +210,12 @@ function render(){
  renderAudit();
  renderDb();
  renderIncidents();
+ renderResource();
  $('footer').textContent=T('읽기 전용 오프라인 미리보기 · 배포, 롤백, 서버 설정 변경 기능 없음 · 공개 서비스 운영 승인 아님','Read-only offline preview · no deploy, rollback or host changes · not production approval');
 }
+$('resourceRange').onchange=renderResource;
+$('resourceClear').onclick=()=>{resourceSelection++;resourceData=null;resourceError=false;$('resourceFile').value='';renderResource()};
+$('resourceFile').onchange=async()=>{const id=++resourceSelection;resourceData=null;resourceError=false;const f=$('resourceFile').files[0];if(!f){renderResource();return}try{if(f.size>524288)throw Error();const x=JSON.parse(await f.text());if(!validResource(x))throw Error();if(id!==resourceSelection)return;resourceData=x}catch{if(id!==resourceSelection)return;resourceError=true}renderResource()};
 $('incidentFilter').onchange=renderIncidents;
 $('dbClear').onclick=()=>{dbSelection++;dbData=null;dbError=false;$('dbFile').value='';renderDb();renderIncidents()};
 $('dbFile').onchange=async()=>{const id=++dbSelection;dbData=null;dbError=false;const f=$('dbFile').files[0];if(!f){renderDb();renderIncidents();return}try{if(f.size>16384)throw Error();const x=JSON.parse(await f.text());if(!validDb(x))throw Error();if(id!==dbSelection)return;dbData=x}catch{if(id!==dbSelection)return;dbError=true}renderDb();renderIncidents()};

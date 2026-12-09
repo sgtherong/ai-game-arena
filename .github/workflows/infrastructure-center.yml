@@ -18,6 +18,7 @@ jobs:
           python3 -B tests/audit_summary.py
           python3 -B tests/security_audit.py
           python3 -B tests/database_snapshot.py
+          python3 -B tests/resource_history.py
   browser:
     runs-on: ubuntu-24.04
     timeout-minutes: 12

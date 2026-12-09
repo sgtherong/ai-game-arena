@@ -45,6 +45,16 @@ try{
   await load({...badHost,captured_at:sample.captured_at});await p.locator('#incidentRows tr[data-kind="http_non200"]').filter({hasText:'UNKNOWN'}).waitFor();
   await p.locator('#clear').click();
   assert.equal(await p.locator('#incidentRows tr[data-kind="http_non200"]').count(),0);assert.match(await p.locator('#status').textContent(),/No snapshot/);
+  assert.match(await p.locator('#resourceStatus').textContent(),/No resource history/);
+  const end=Date.parse('2026-12-09T00:00:00Z'),stamp=t=>new Date(t).toISOString().replace(/\.\d{3}Z$/,'Z');
+  const bucket=(hour,samples)=>({hour,samples,load_per_core_avg:.14,ram_available_pct_min:85,disk_free_pct_min:69,swap_used_mib_max:0,legacy_healthy:samples,legacy_known:samples,preview_healthy:0,preview_known:0});
+  const hist={schema:1,source:'local_resource_history',captured_at:stamp(end),start:stamp(end-30*86400000+300000),end:stamp(end),interval_seconds:300,retention_days:30,samples:3,buckets:[bucket(stamp(end-2*86400000),2),bucket(stamp(end),1)],continuous_uptime_verified:false};
+  const loadHist=async x=>p.locator('#resourceFile').setInputFiles({name:'history.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(x))});
+  await loadHist(hist);await p.locator('#resourceStatus').filter({hasText:'Imported history'}).waitFor();assert.equal(await p.locator('#resourceRows tr').count(),1);
+  await p.locator('#resourceRange').selectOption('168');assert.equal(await p.locator('#resourceRows tr').count(),2);assert.equal(await p.locator('#resourceCharts circle').count(),8);
+  assert.match(await p.locator('#resourceMetrics').textContent(),/3\/3/);
+  await loadHist({...hist,continuous_uptime_verified:true});await p.locator('#resourceStatus').filter({hasText:'Invalid resource history'}).waitFor();
+  await p.locator('#resourceClear').click();assert.equal(await p.locator('#resourceRows tr').count(),0);
   assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
   console.log('PASS: offline snapshot import, schema rejection, stale state, language, clear, responsive',viewport.width);
   await p.close();
