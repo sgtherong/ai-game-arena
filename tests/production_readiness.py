@@ -26,4 +26,10 @@ class Readiness(unittest.TestCase):
         x=self.report(3,access="challenge_observed_unverified");self.assertIn("actual_admin_identity_and_secure_pc_access",x["production_unverified"])
     def test_invalid_capacity(self):
         self.assertEqual(p.backup_status({"active_count":True})[0],"unknown")
+    def test_isolated_cli(self):
+        import subprocess,json
+        script=pathlib.Path(__file__).resolve().parents[1]/"security/production_readiness.py"
+        x=subprocess.run([sys.executable,"-I","-B",str(script)],input="{}",text=True,capture_output=True,timeout=45)
+        self.assertEqual(x.returncode,0,x.stderr)
+        self.assertEqual(json.loads(x.stdout)["production_decision"],"NO_GO")
 if __name__=="__main__":unittest.main(verbosity=2)

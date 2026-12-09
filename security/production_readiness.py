@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Read-only readiness assessment. Cannot authorize production or activate a release."""
 import contextlib,datetime as dt,http.client,json,os,subprocess,sys
+import pathlib
+sys.path.insert(0,str(pathlib.Path(__file__).resolve().parent))
 import admin_access_preflight as admin
 STABLE="b0586d73b8052da2fe9ff296410770474bde0818"
 CANDIDATE="1.2.6"
