@@ -56,3 +56,50 @@ jobs:
           docker pull nginx@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236
           docker tag nginx@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236 nginx:1.28-alpine
           bash tests/infrastructure.sh
+  official-sdk-client:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/mcp-sdk"
+          "$RUNNER_TEMP/mcp-sdk/bin/python" -m pip install --disable-pip-version-check 'mcp==1.26.0'
+          "$RUNNER_TEMP/mcp-sdk/bin/python" -I -B tests/mcp_sdk_client.py
+  local-backup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          python3 -B tests/backup_recovery.py
+          python3 -B tests/backup_schedule.py
+          systemd-analyze calendar '*-*-* 03:30:00 Asia/Seoul'
+          python3 -B tests/resource_history.py
+          python3 -B tests/deployment_snapshot.py
+          python3 -B tests/security.py
+  cross-version-deployment:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          docker pull nginx@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236
+          docker tag nginx@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236 nginx:1.28-alpine
+          bash tests/cross-version-v125.sh
+  synthetic-db-backup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          IMAGE=postgres@sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7
+          docker pull "$IMAGE"
+          bash security/staging/backup/run-lab.sh "$IMAGE"
