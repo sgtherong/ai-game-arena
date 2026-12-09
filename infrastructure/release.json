@@ -1,6 +1,6 @@
 {
   "infrastructure_version": "1.1.8",
-  "application_baseline": "1.2.5",
+  "application_baseline": "1.2.6",
   "mode": "offline-preview",
   "production_enabled": false,
   "policy_status": "draft-only",
@@ -9,5 +9,6 @@
   "infrastructure_center_status": "offline-snapshot-preview",
   "backup_recovery_status": "local-recovery-preview",
   "mcp_status": "local-stdio-pilot",
-  "operations_status": "local-operations-pilot"
+  "operations_status": "local-operations-pilot",
+  "readiness_status": "offline-candidate-production-no-go"
 }

@@ -21,6 +21,7 @@ jobs:
           python3 -I -B tests/operations_publish.py
           python3 -I -B tests/backup_archive.py
           python3 -I -B tests/backup_external.py
+          python3 -I -B tests/production_readiness.py
   isolated-admin-auth:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
@@ -72,3 +73,25 @@ jobs:
           IMAGE=postgres@sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7
           docker pull "$IMAGE"
           bash security/staging/backup/run-lab.sh "$IMAGE"
+  offline-release-regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          docker pull nginx@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236
+          docker tag nginx@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236 nginx:1.28-alpine
+          bash tests/infrastructure.sh
+  cross-version-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          docker pull nginx@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236
+          docker tag nginx@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236 nginx:1.28-alpine
+          bash tests/cross-version-v126.sh
