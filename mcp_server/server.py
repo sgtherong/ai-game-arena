@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""Read-only local MCP pilot. No network, DB, shell, or request-selected file access."""
+import json
+import sys
+
+PROTOCOL = "2025-11-25"
+VERSION = "1.2.4-pilot"
+MAX_LINE = 16384
+GAMES = (
+    {"id":"neon","name":"Neon Drift","genre":"Arcade","kind":"built-in demo"},
+    {"id":"orbit","name":"Orbit Defender","genre":"Action","kind":"built-in demo"},
+    {"id":"tiles","name":"Memory Bloom","genre":"Puzzle","kind":"built-in demo"},
+)
+EMPTY = {"type":"object","properties":{},"additionalProperties":False}
+QUERY = {"type":"object","properties":{"query":{"type":"string","maxLength":80}},"additionalProperties":False}
+GAME = {"type":"object","properties":{"game_id":{"type":"string","enum":[g["id"] for g in GAMES]}},"required":["game_id"],"additionalProperties":False}
+TOOLS = [
+    ("platform_info","Local MCP capabilities; not a live release observation.",EMPTY),
+    ("game_catalog","Search only the three built-in offline demos; not the live catalog.",QUERY),
+    ("game_detail","Read a built-in offline demo by ID.",GAME),
+    ("review_status","Report availability of review data for a built-in demo; no live scores.",GAME),
+    ("infrastructure_status","Report local pilot limitations; no live host observation.",EMPTY),
+    ("backup_status","Report backup policy only; no live backup inventory or timer assertion.",EMPTY),
+]
+SCHEMAS = {n:s for n,_,s in TOOLS}
+def tool_list():
+    return [{"name":n,"description":d,"inputSchema":s,"annotations":{"readOnlyHint":True,"destructiveHint":False,"idempotentHint":True,"openWorldHint":False}} for n,d,s in TOOLS]
+def result(data, error=False):
+    return {"content":[{"type":"text","text":json.dumps(data,ensure_ascii=True,sort_keys=True)}],"isError":error}
+def valid_args(name, args):
+    if not isinstance(args,dict):return False
+    if name=="game_catalog":
+        return not set(args)-{"query"} and isinstance(args.get("query",""),str) and len(args.get("query",""))<=80
+    if name in ("game_detail","review_status"):
+        return set(args)=={"game_id"} and args["game_id"] in [g["id"] for g in GAMES]
+    return not args
+def call(name,args):
+    if not isinstance(name,str) or name not in SCHEMAS:return result({"error":"unknown_tool"},True)
+    if not valid_args(name,args):return result({"error":"invalid_arguments"},True)
+    if name=="platform_info":
+        data={"server_version":VERSION,"transport":"stdio","protocol":PROTOCOL,"mode":"offline-pilot","production_access":False,"write_access":False}
+    elif name=="game_catalog":
+        q=args.get("query","").casefold().strip()
+        data={"source":"built_in_demo_catalog","live":False,"games":[g for g in GAMES if q in (g["id"]+" "+g["name"]+" "+g["genre"]).casefold()]}
+    elif name=="game_detail":
+        data={"source":"built_in_demo_catalog","live":False,"game":next(g for g in GAMES if g["id"]==args["game_id"])}
+    elif name=="review_status":
+        data={"game_id":args["game_id"],"status":"unavailable","reason":"live_review_data_not_connected","SQS":None,"CQS":None,"RQS":None}
+    elif name=="infrastructure_status":
+        data={"status":"unavailable","reason":"operator_snapshot_not_connected","live":False,"service_health":None}
+    else:
+        data={"status":"unavailable","reason":"operator_snapshot_not_connected","live":False,"policy":{"schedule":"03:30 Asia/Seoul","max_sets":5,"auto_delete":False,"scope":"offline_preview_local_only"},"timer_active":None,"backup_count":None}
+    return result(data)
+
+def err(i,c,m):
+    return {"jsonrpc":"2.0","id":i,"error":{"code":c,"message":m}}
+def ok(i,v):
+    return {"jsonrpc":"2.0","id":i,"result":v}
+def audit(event,outcome):
+    # Fixed labels only. Never log raw client messages, IDs, arguments or results.
+    print(json.dumps({"event":event,"outcome":outcome},sort_keys=True),file=sys.stderr,flush=True)
+def unique(pairs):
+    d={}
+    for k,v in pairs:
+        if k in d:raise ValueError("duplicate key")
+        d[k]=v
+    return d
+def reject_constant(_):
+    raise ValueError("nonstandard JSON")
+class Session:
+    def __init__(self):self.state="new"
+    def handle(self,x):
+        if not isinstance(x,dict) or x.get("jsonrpc")!="2.0" or not isinstance(x.get("method"),str):
+            return err(None,-32600,"Invalid request")
+        i=x.get("id")
+        has_id="id" in x
+        if has_id and (type(i) not in (str,int) or (isinstance(i,str) and len(i)>128)):
+            return err(None,-32600,"Invalid request ID")
+        method=x["method"]
+        p=x.get("params",{})
+        if not isinstance(p,dict):
+            return err(i,-32602,"Invalid params") if has_id else None
+        if not has_id:
+            if method=="notifications/initialized" and self.state=="negotiated":self.state="ready"
+            return None
+        if method=="ping":return ok(i,{})
+        if method=="initialize":
+            if self.state!="new":return err(i,-32600,"Already initialized")
+            ci=p.get("clientInfo")
+            if not isinstance(p.get("protocolVersion"),str) or not isinstance(p.get("capabilities"),dict) or not isinstance(ci,dict) or not all(isinstance(ci.get(k),str) for k in ("name","version")):
+                return err(i,-32602,"Invalid initialization")
+            self.state="negotiated"
+            return ok(i,{"protocolVersion":PROTOCOL,"capabilities":{"tools":{"listChanged":False}},"serverInfo":{"name":"ai-gamenovent","version":VERSION},"instructions":"Local read-only pilot. Unavailable data is not evidence of health, approval or backup success."})
+        if self.state!="ready":return err(i,-32000,"Initialization required")
+        if method=="tools/list":
+            if set(p)-{"_meta"}:return err(i,-32602,"Invalid list params")
+            return ok(i,{"tools":tool_list()})
+        if method=="tools/call":
+            if set(p)-{"name","arguments","_meta"}:return err(i,-32602,"Invalid call params")
+            name=p.get("name")
+            res=call(name,p.get("arguments",{}))
+            audit(name if isinstance(name,str) and name in SCHEMAS else "unknown_tool","rejected" if res["isError"] else "ok")
+            return ok(i,res)
+        return err(i,-32601,"Method not found")
+def main():
+    session=Session()
+    while True:
+        line=sys.stdin.buffer.readline(MAX_LINE+1)
+        if not line:break
+        if len(line)>MAX_LINE:
+            # Close rather than buffering an unbounded message.
+            print(json.dumps(err(None,-32600,"Message too large")),flush=True)
+            audit("message","oversize")
+            return 2
+        try:
+            x=json.loads(line.decode("utf-8"),object_pairs_hook=unique,parse_constant=reject_constant)
+            reply=session.handle(x)
+        except (UnicodeError,ValueError,RecursionError):
+            reply=err(None,-32700,"Parse error")
+        if reply is not None:print(json.dumps(reply,ensure_ascii=True,separators=(",",":")),flush=True)
+    return 0
+if __name__=="__main__":sys.exit(main())
