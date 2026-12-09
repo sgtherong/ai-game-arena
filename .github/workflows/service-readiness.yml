@@ -18,6 +18,7 @@ jobs:
           python3 -I -B tests/browser_access_preflight.py
           python3 -I -B tests/mcp_profiles.py
           python3 -I -B tests/operations_assistant.py
+          python3 -I -B tests/operations_publish.py
   isolated-admin-auth:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
@@ -46,3 +47,4 @@ jobs:
       - run: |
           docker pull nginx@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236
           python3 -I -B security/admin-access/run-tls-lab.py
+          python3 -I -B security/admin-access/run-tls-lab.py --dashboard

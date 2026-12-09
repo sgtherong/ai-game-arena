@@ -59,7 +59,66 @@ function renderAssistant(){
 }
 $('assistantForm').onsubmit=e=>{e.preventDefault();assistantTopic=window.OperationsAssistant.intent($('assistantQuestion').value);assistantUnsupported=assistantTopic===null;$('assistantQuestion').value='';renderAssistant()};
 
+// Only the separate private candidate HTML has this panel. Ordinary preview
+// and public Pages never enable this request path.
+const autoPanel=$('autoPanel');
+let autoEnabled=!!autoPanel&&location.protocol==='https:',autoState='idle',autoController=null;
+function renderAuto(){
+ if(!autoPanel)return;
+ $('autoTitle').textContent=T('운영 요약 자동 갱신','Automatic report refresh');
+ $('autoNote').textContent=T('인증된 HTTPS 경로에서 30초마다 정제된 요약을 조회합니다. 수집 시각과 조회 시각은 다르며 실시간 장애 감지는 아닙니다.','Read sanitized reports every 30 seconds over the authenticated HTTPS route. Capture time differs from retrieval time; not live monitoring.');
+ $('autoToggle').textContent=autoEnabled?T('자동 갱신 중지','Pause automatic refresh'):T('자동 갱신 시작','Resume automatic refresh');
+ $('autoToggle').disabled=location.protocol!=='https:';
+ $('autoRefresh').textContent=T('지금 갱신','Refresh now');
+ $('autoRefresh').disabled=!autoEnabled||!!autoController;
+ const labels={idle:T('대기','Idle'),loading:T('조회 중','Fetching'),ready:T('정제된 요약 수신','Sanitized report received'),failed:T('갱신 실패 — 이전 상태 표시 중단','Refresh failed — previous status withheld'),expired:T('만료된 요약 — 현재 상태 표시 안 함','Expired report — current status withheld'),paused:T('자동 갱신 중지','Automatic refresh paused')};
+ const stale=autoState==='ready'&&report&&!fresh(report.captured_at,300);
+ $('autoStatus').textContent=labels[stale?'expired':autoState];
+}
+function pauseAuto(){
+ if(!autoPanel)return;
+ autoEnabled=false;autoState='paused';
+ if(autoController)autoController.abort();
+ autoController=null;
+}
+async function boundedJson(response){
+ const reader=response.body?.getReader();
+ if(!reader)throw Error('No stream');
+ const decoder=new TextDecoder('utf-8',{fatal:true});
+ let n=0,s='';
+ try{
+  while(true){
+   const {done,value}=await reader.read();
+   if(done)break;
+   n+=value.byteLength;if(n>16384)throw Error('Limit');
+   s+=decoder.decode(value,{stream:true});
+  }
+  return JSON.parse(s+decoder.decode());
+ }finally{await reader.cancel().catch(()=>{});reader.releaseLock()}
+}
+async function refreshAuto(){
+ if(!autoEnabled||autoController)return;
+ const token=++selection,controller=new AbortController();
+ autoController=controller;autoState='loading';renderAuto();
+ const timeout=setTimeout(()=>controller.abort(),5000);
+ try{
+  const response=await fetch('/private/operations-report.json',{method:'GET',credentials:'same-origin',cache:'no-store',redirect:'error',signal:controller.signal});
+  if(!response.ok||!/^application\/json(?:;|$)/i.test(response.headers.get('content-type')||''))throw Error('Invalid response');
+  const x=await boundedJson(response);
+  if(!valid(x))throw Error('Invalid schema');
+  if(token!==selection||!autoEnabled)return;
+  report=x;error=false;autoState='ready';
+ }catch{
+  if(token!==selection||!autoEnabled)return;
+  report=null;error=false;autoState='failed';
+ }finally{
+  clearTimeout(timeout);
+  if(autoController===controller){autoController=null;render()}
+ }
+}
+
 function render(){
+ renderAuto();
  document.documentElement.lang=lang?'en':'ko';$('lang').textContent=lang?'한국어':'English';
  renderAssistant();
  const copy={infraLink:T('인프라 관리 센터','Infrastructure Center'),mcpLink:T('MCP 관리 센터','MCP Center'),title:T('AI 운영 센터','AI Operations Center'),intro:T('인프라 · 백업 · MCP 통합 관측 대시보드','Unified infrastructure, backup and MCP observations'),importTitle:T('운영 요약 불러오기','Import operations report'),importNote:T('정제된 JSON만 불러옵니다. 업로드하지 않으며 실시간 관제 또는 인증된 출처가 아닙니다.','Sanitized JSON only. No upload, live monitoring or authenticated provenance.'),fileLabel:T('운영 요약 JSON','Operations report JSON'),clear:T('초기화','Clear'),alertTitle:T('우선 점검 사항','Priority checks'),alertNote:T('관측 기반 규칙이며 AI 진단이나 장애 원인 확정이 아닙니다.','Observation rules only, not AI diagnosis or confirmed root cause.'),resourceTitle:T('서버 리소스','Host resources'),backupTitle:T('백업 보관 상태','Backup capacity'),backupNote:T('5세트 한도 · 자동 삭제 없음 · 수동 보관은 별도 관리자 승인 · 예약 실행 활성 여부는 미검증','5-set limit · no automatic deletion · manual archival requires operator approval · timer activation unverified'),serviceTitle:T('서비스 및 격리 관측','Service and isolation observations'),securityNote:T('전체 보안 감사 또는 RLS 검증 결과가 아닙니다.','Not a full security or RLS audit.'),mcpTitle:T('MCP 진단','MCP diagnostics'),mcpNote:T('해당 진단 실행의 호출 기록이며 실제 AI 연결이나 청구 내역을 증명하지 않습니다.','One diagnostic run; not evidence of actual AI integration or billing.'),footer:T('AI GAMENOVENT · 로컬 관측 전용 · 새로고침 시 초기화','AI GAMENOVENT · local observations only · cleared on reload')};
@@ -93,9 +152,15 @@ function render(){
  $('services').replaceChildren(...(i?i.services.map(v=>{const n=node('div',undefined,'ops-service');n.append(node('strong',v.service==='legacy'?'Legacy service':'Infrastructure preview'),node('span','HTTP '+(v.http??'—')+' · '+v.state+' · '+v.health),node('span',T('읽기 전용 / 비특권 / 루프백: ','Read-only / nonprivileged / loopback: ')+[v.read_only,v.privileged===null?null:!v.privileged,v.loopback_only].map(x=>x===null?'?':x?'✓':'✗').join(' / ')));return n}):[node('p','—')]));
  dl('mcp',[[T('등록 도구','Registered tools'),m?String(m.registered):'—'],[T('진단 호출 통과','Probe passed'),m?m.passed+' / 6':'—'],[T('원격 연결','Remote access'),m?T('비활성','Disabled'):'—'],[T('유료 API 사용 (진단)','Paid API used (diagnostic)'),m?T('없음','None'):'—'],[T('관측 시각 (UTC)','Captured (UTC)'),m?.captured_at??'—']]);
 }
-$('file').onchange=async()=>{const n=++selection;report=null;error=false;render();const f=$('file').files[0];if(!f)return;try{if(f.size>16384)throw Error();const x=JSON.parse(await f.text());if(!valid(x))throw Error();if(n!==selection)return;report=x}catch{if(n!==selection)return;error=true}render()};
-$('clear').onclick=()=>{selection++;report=null;error=false;assistantTopic=null;assistantUnsupported=false;$('assistantQuestion').value='';$('file').value='';render()};
+$('file').onchange=async()=>{pauseAuto();const n=++selection;report=null;error=false;render();const f=$('file').files[0];if(!f)return;try{if(f.size>16384)throw Error();const x=JSON.parse(await f.text());if(!valid(x))throw Error();if(n!==selection)return;report=x}catch{if(n!==selection)return;error=true}render()};
+$('clear').onclick=()=>{pauseAuto();selection++;report=null;error=false;assistantTopic=null;assistantUnsupported=false;$('assistantQuestion').value='';$('file').value='';render()};
 $('lang').onclick=()=>{lang=!lang;window.AGNLanguage.set(lang?'en':'ko');render()};
 $('incidentFilter').onchange=render;
 setInterval(()=>{if(report)render()},15000);
+if(autoPanel){
+ $('autoToggle').onclick=()=>{if(autoEnabled){pauseAuto();selection++;report=null;error=false;render()}else{autoEnabled=location.protocol==='https:';report=null;error=false;render();refreshAuto()}};
+ $('autoRefresh').onclick=refreshAuto;
+ setInterval(refreshAuto,30000);
+}
 render();
+if(autoEnabled)refreshAuto();

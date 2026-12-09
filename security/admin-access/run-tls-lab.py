@@ -65,7 +65,7 @@ def validate(port,ca,credential):
     print("PASS: trusted TLS chain and hostname; TLS 1.2/1.3; untrusted CA, wrong name and plaintext rejected",flush=True)
     print("PASS: TLS origin authorization, assets, private files and read-only routes",flush=True)
 
-def browser(d,port,password):
+def browser(d,port,password,dashboard=False):
     # Chromium Linux uses its own NSS trust store. Import only the disposable CA.
     home=d/"browser-home";db=home/".pki/nssdb";db.mkdir(parents=True,mode=0o700)
     quiet("certutil","-N","--empty-password","-d","sql:"+str(db))
@@ -76,11 +76,13 @@ def browser(d,port,password):
     env=dict(os.environ,HOME=str(home),XDG_CONFIG_HOME=str(home/".config"),
              XDG_DATA_HOME=str(home/".local/share"),PLAYWRIGHT_BROWSERS_PATH=browser_path,
              NODE_EXTRA_CA_CERTS=str(d/"ca.crt"))
-    subprocess.run(["node",str(ROOT/"tests/secure-browser.mjs")],
+    subprocess.run(["node",str(ROOT/("tests/secure-dashboard.mjs" if dashboard else "tests/secure-browser.mjs"))],
         input=json.dumps({"port":port,"password":password}),text=True,env=env,check=True,timeout=100)
 
 def main():
     assert os.environ.get("GITHUB_ACTIONS")=="true","Disposable CI runner only"
+    dashboard=sys.argv[1:]==["--dashboard"]
+    assert not sys.argv[1:] or dashboard
     assert os.geteuid()!=0
     assert auth.docker("context","inspect","default","--format","{{.Endpoints.docker.Host}}",capture_output=True,text=True).stdout.strip()=="unix:///var/run/docker.sock"
     os.umask(0o077)
@@ -93,14 +95,32 @@ def main():
         password=secrets.token_urlsafe(32)
         digest=quiet("openssl","passwd","-6","-stdin",input=password+"\n",text=True).stdout.strip()
         users=d/"users";users.write_text("fixture:"+digest+"\n");users.chmod(0o444)
+        feed=d/"feed"
+        if dashboard:
+            feed.mkdir(mode=0o700)
+            # Synthetic fixture only, never actual host snapshots.
+            sys.path.insert(0,str(ROOT/"tests"))
+            from mcp_gateway import infra,backup,gateway
+            import datetime as dt
+            sys.path.insert(0,str(ROOT/"mcp_server"))
+            import operations_publish
+            t=dt.datetime.now(dt.timezone.utc)
+            for kind,factory in (("infrastructure",infra),("backup",backup)):
+                f=d/kind;f.write_text(json.dumps(gateway.project(kind,factory(t))));f.chmod(0o600)
+            operations_publish.publish(feed,d/"infrastructure",d/"backup")
+            # CI-only mount projection: real publication/reader ACLs are not installed.
+            (feed/"report.json").chmod(0o444);feed.chmod(0o755)
         name="agn-tls-lab-"+secrets.token_hex(6)
         try:
             args=["run","-d","--name",name,"--label","agn.disposable.tls.lab=true","--pull","never",
                   "--user","101:101","--read-only","--cap-drop","ALL","--security-opt","no-new-privileges:true",
                   "--memory","128m","--cpus","0.5","--pids-limit","64","--tmpfs","/tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777","-p","127.0.0.1::8443"]
-            for src,dest in ((web,"/usr/share/nginx/html"),(ROOT/"security/admin-access/nginx-tls.conf","/etc/nginx/nginx.conf"),
+            for src,dest in ((web,"/usr/share/nginx/html"),(ROOT/("security/admin-access/nginx-dashboard.conf" if dashboard else "security/admin-access/nginx-tls.conf"),"/etc/nginx/nginx.conf"),
                              (users,"/run/agn-auth/users"),(d/"server.crt","/run/agn-tls/server.crt"),(d/"server.key","/run/agn-tls/server.key")):
                 args.extend(["--mount",f"type=bind,source={src},target={dest},readonly"])
+            if dashboard:
+                for src,dest in ((feed,"/run/agn-report"),(ROOT/"infra/operations-auto.html","/run/agn-dashboard/operations-auto.html")):
+                    args.extend(["--mount",f"type=bind,source={src},target={dest},readonly"])
             auth.docker(*args,"--entrypoint","nginx",IMAGE,"-g","daemon off;",stdout=subprocess.DEVNULL)
             out=auth.docker("port",name,"8443/tcp",capture_output=True,text=True).stdout.strip()
             assert out.startswith("127.0.0.1:");port=int(out.rsplit(":",1)[1])
@@ -112,7 +132,18 @@ def main():
                 time.sleep(1)
             else:raise RuntimeError("TLS lab not ready")
             validate(port,d/"ca.crt","fixture:"+password)
-            browser(d,port,password)
+            if dashboard:
+                assert get(port,ctx,"/private/operations-report.json")[0]==401
+                assert get(port,ctx,"/infra/operations-auto.html")[0]==401
+                assert get(port,ctx,"/private/operations-report.json","fixture:wrong")[0]==401
+                code,headers,raw=get(port,ctx,"/private/operations-report.json","fixture:"+password)
+                assert code==200 and headers["cache-control"]=="no-store"
+                assert json.loads(raw)["production_access"] is False
+                assert get(port,ctx,"/private/.lock","fixture:"+password)[0]==404
+                assert get(port,ctx,"/private/operations-report.json","fixture:"+password,"POST")[0] in (403,405)
+                assert get(port,ctx,"/infra/operations-auto.html","fixture:"+password)[0]==200
+                print("PASS: exact authenticated report route, no-store, no writes or adjacent files",flush=True)
+            browser(d,port,password,dashboard)
             print("PASS: isolated TLS administrator browser candidate, no active deployment",flush=True)
         finally:
             subprocess.run(["docker","--context","default","rm","-f",name],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
