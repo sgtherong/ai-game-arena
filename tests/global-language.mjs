@@ -18,7 +18,7 @@ const server=createServer(async(req,res)=>{
 });
 await new Promise(ok=>server.listen(0,'127.0.0.1',ok));
 const base='http://127.0.0.1:'+server.address().port+prefix;
-const pages=['','help/center.html','policies/center.html','infra/center.html','infra/mcp.html','practice/','games/skyline-courier/','games/neon/','games/orbit/','games/tiles/'];
+const pages=['','help/center.html','policies/center.html','infra/center.html','infra/mcp.html','infra/operations.html','practice/','games/skyline-courier/','games/neon/','games/orbit/','games/tiles/'];
 const key='agn.ui.language.v1';
 const browser=await chromium.launch();
 const profile=await mkdtemp(join(tmpdir(),'agn-language-'));
@@ -37,7 +37,7 @@ try{
   await p.locator('#language').click();await check(p,'ko');
   await Promise.all([p.waitForURL(u=>u.pathname.endsWith('/policies/center.html')),p.locator('#policy-link').click()]);await check(p,'ko');
   for(const path of pages){await p.goto(base+path);await check(p,'ko')
-   if(['','help/center.html','policies/center.html','infra/center.html','infra/mcp.html'].includes(path)){
+   if(['','help/center.html','policies/center.html','infra/center.html','infra/mcp.html','infra/operations.html'].includes(path)){
     const visual=await p.evaluate(()=>({focus:getComputedStyle(document.documentElement).getPropertyValue('--agn-focus').trim(),overflow:document.documentElement.scrollWidth-innerWidth}));
     assert.equal(visual.focus,'#91d5ff',path+' visual tokens');
     assert(visual.overflow<=2,path+' horizontal overflow '+visual.overflow);
@@ -52,7 +52,7 @@ try{
   await p.goto(base+'infra/center.html');await check(p,'en');
   await p.locator('#lang').click();await check(p,'ko');await p.goBack();await check(p,'ko');
   assert.deepEqual(errors,[]);await ctx.close();
-  console.log('PASS: browser locale, global selection, real links, 10 pages, reload, legacy query and history',viewport.width);
+  console.log('PASS: browser locale, global selection, real links, 11 pages, reload, legacy query and history',viewport.width);
  }
  const en=await browser.newContext({locale:'fr-FR'}),p=await setup(en);
  await p.goto(base+'help/center.html');await check(p,'en');
