@@ -41,26 +41,22 @@ function render(){
  $('status').textContent=error?T('잘못된 운영 요약 — 표시하지 않음','Invalid operations report — hidden'):!report?T('운영 요약 미등록','No operations report imported'):f?T('가져온 요약 (출처 미인증): ','Imported report (unverified provenance): ')+report.captured_at:T('만료 또는 시간 오류 — 현재 상태 표시 안 함','Expired or clock mismatch — current status withheld');
  $('status').className=error||report&&!f?'warn':'';
  $('metrics').replaceChildren(metric(T('활성 버전','Active release'),i?.application??'—'),metric(T('서비스 관측','Service health'),health),metric(T('백업 세트','Backup sets'),b?b.count+' / 5':'—'),metric(T('MCP 호출 통과','MCP probes passed'),m?m.passed+' / 6':'—'));
- const alerts=[];
- if(!i)alerts.push(alert('neutral',T('인프라 정보 미확인 또는 만료','Infrastructure data unavailable or expired')));
- else{
-  if(i.health==='degraded')alerts.push(alert('bad',T('서비스 또는 격리 이상 관측 — 기존 인프라 관리 센터에서 확인','Service or isolation degradation — inspect Infrastructure Center')));
-  if(i.health==='unknown')alerts.push(alert('neutral',T('서비스 상태 일부 미확인','Some service status is unknown')));
-  if(i.ram_available_mib/i.ram_total_mib<=.2)alerts.push(alert('warn',T('가용 메모리 20% 이하','Available RAM at or below 20%')));
-  if(i.disk_free_mib/i.disk_total_mib<=.2)alerts.push(alert('warn',T('가용 디스크 20% 이하','Available disk at or below 20%')));
- }
- if(!b)alerts.push(alert('neutral',T('백업 정보 미확인 또는 만료','Backup data unavailable or expired')));
- else{
-  if(b.count===5)alerts.push(alert('bad',T('백업 한도 도달 — 신규 백업 차단, 수동 보관 계획 필요','Backup capacity full — new backups blocked; manual archival plan required')));
-  else if(b.count>=4)alerts.push(alert('warn',T('백업 슬롯 1개 남음 — 보관 계획 확인','One backup slot remaining — review archival plan')));
-  if(b.failed>0)alerts.push(alert('bad',T('백업 무결성 실패 관측','Backup integrity failure observed')));
-  if(b.count===0)alerts.push(alert('warn',T('보관된 백업 없음','No retained backups')));
-  if(['failed','quota_blocked'].includes(b.schedule_receipt?.status))alerts.push(alert('warn',T('최근 예약 실행 기록에 오류 또는 한도 차단','Latest scheduled receipt reports failure or quota block')));
-  if(!b.schedule_receipt)alerts.push(alert('neutral',T('예약 실행 기록 미확인','Scheduled receipt unavailable')));
- }
- if(!m)alerts.push(alert('neutral',T('MCP 진단 미확인 또는 만료','MCP diagnostic unavailable or expired')));
- else if(m.passed!==6)alerts.push(alert('warn',T('MCP 호출 테스트 일부 실패','Some MCP probes failed')));
- $('alerts').replaceChildren(...(alerts.length?alerts:[node('p',T('설정된 경고 조건이 관측되지 않았습니다. 전체 안전을 보장하지 않습니다.','No configured alert conditions observed. This is not proof of overall safety.'))]));
+ const assessment=window.OperationsIncident.assess(report);
+ const labels={critical:'P1 '+T('긴급','Critical'),high:'P2 '+T('높음','High'),warning:'P3 '+T('주의','Warning'),unknown:T('미확인','Unknown')};
+ $('incidentFilterLabel').textContent=T('심각도','Severity');
+ [...$('incidentFilter').options].forEach(o=>o.textContent=o.value==='all'?T('전체','All'):labels[o.value]);
+ $('incidentCounts').replaceChildren(...Object.entries(assessment.counts).map(([k,v])=>metric(labels[k],v)));
+ const open=new Set([...$('alerts').querySelectorAll('details[open]')].map(n=>n.dataset.key));
+ const selected=$('incidentFilter').value;
+ const filtered=assessment.findings.filter(v=>selected==='all'||v.severity===selected);
+ const items=filtered.map(v=>{
+  const copy=window.OperationsPlaybooks.get(v.id,lang),cls=v.severity==='critical'?'bad':v.severity==='unknown'?'neutral':'warn';
+  const n=node('details',undefined,'ops-alert '+cls);n.dataset.key=[v.id,v.source,v.value].join(':');n.open=open.has(n.dataset.key);
+  const summary=node('summary');summary.append(node('strong',labels[v.severity]),node('span',copy.title));n.append(summary);
+  const body=node('div',undefined,'ops-incident-detail');
+  body.append(node('p',T('출처: ','Source: ')+v.source+' · '+(v.at??'—')),node('p',T('관측 근거: ','Evidence: ')+(v.value??'—')),node('p',T('권장 확인 절차: ','Recommended check: ')+copy.action));n.append(body);return n;
+ });
+ $('alerts').replaceChildren(...(items.length?items:[node('p',assessment.findings.length?T('선택한 등급의 점검 사항 없음','No findings in this severity'):T('설정된 경고 조건이 관측되지 않았습니다. 전체 안전을 보장하지 않습니다.','No configured alert conditions observed. This is not proof of overall safety.'))]));
  $('resources').replaceChildren(...(i?[bar(T('메모리 사용','RAM used'),i.ram_total_mib-i.ram_available_mib,i.ram_total_mib,i.ram_available_mib/i.ram_total_mib<=.2?'warn':'',Math.round(100*(1-i.ram_available_mib/i.ram_total_mib))+'%'),bar(T('디스크 사용','Disk used'),i.disk_total_mib-i.disk_free_mib,i.disk_total_mib,i.disk_free_mib/i.disk_total_mib<=.2?'warn':'',Math.round(100*(1-i.disk_free_mib/i.disk_total_mib))+'%'),node('p','CPU: '+i.cpu_count+' · Load (1m): '+i.load_1m),node('small',i.captured_at)]:[node('p','—')]));
  $('backup').replaceChildren(...(b?[bar(T('백업 슬롯','Backup slots'),b.count,5,b.count===5?'bad':b.count>=4?'warn':'',b.count+' / 5'),node('p',T('남은 슬롯: ','Remaining slots: ')+(5-b.count)),node('p',T('저장 용량: ','Stored: ')+(b.total_bytes===null?'—':(b.total_bytes/1048576).toFixed(2)+' MiB')),node('p',T('무결성 실패: ','Integrity failures: ')+b.failed),node('small',b.captured_at)]:[node('p','—')]));
  $('services').replaceChildren(...(i?i.services.map(v=>{const n=node('div',undefined,'ops-service');n.append(node('strong',v.service==='legacy'?'Legacy service':'Infrastructure preview'),node('span','HTTP '+(v.http??'—')+' · '+v.state+' · '+v.health),node('span',T('읽기 전용 / 비특권 / 루프백: ','Read-only / nonprivileged / loopback: ')+[v.read_only,v.privileged===null?null:!v.privileged,v.loopback_only].map(x=>x===null?'?':x?'✓':'✗').join(' / ')));return n}):[node('p','—')]));
@@ -69,5 +65,6 @@ function render(){
 $('file').onchange=async()=>{const n=++selection;report=null;error=false;render();const f=$('file').files[0];if(!f)return;try{if(f.size>16384)throw Error();const x=JSON.parse(await f.text());if(!valid(x))throw Error();if(n!==selection)return;report=x}catch{if(n!==selection)return;error=true}render()};
 $('clear').onclick=()=>{selection++;report=null;error=false;$('file').value='';render()};
 $('lang').onclick=()=>{lang=!lang;window.AGNLanguage.set(lang?'en':'ko');render()};
+$('incidentFilter').onchange=render;
 setInterval(()=>{if(report)render()},15000);
 render();

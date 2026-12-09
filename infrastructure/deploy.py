@@ -13,6 +13,7 @@ FILES = (
     "infra/center.html", "infra/center.css", "infra/center.js", "infra/incident.js",
     "infra/mcp.html", "infra/mcp.css", "infra/mcp.js",
     "infra/operations.html", "infra/operations.css", "infra/operations.js",
+    "infra/operations-incident.js", "infra/operations-playbooks.js",
     "help/center.html", "help/catalog.js", "help/center.css", "help/center.js", "practice/index.html", "practice/lab.css", "practice/lab.js",
 )
 OFFLINE = b"window.ARENA_CONFIG = {}; // Infrastructure preview: no Supabase connection.\n"
