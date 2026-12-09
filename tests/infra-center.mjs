@@ -17,6 +17,10 @@ try{
   assert.equal(await p.locator('#services tr').count(),2);assert.match(await p.locator('#services').textContent(),/healthy/);
   await p.locator('#lang').click();assert.match(await p.locator('#status').textContent(),/stale/);
   await load({...sample,secret:'should not render'});await p.locator('#status').filter({hasText:'Invalid snapshot'}).waitFor();assert(!((await p.locator('body').textContent()).includes('should not render')));
+  const dep={state:'observed',current:{commit:'a'.repeat(40),application:'1.2.1',integrity:'manifest_match'},previous:{commit:'b'.repeat(40),application:'1.2.0',integrity:'manifest_match'},events:[{event:'activated',at:sample.captured_at,commit:'a'.repeat(40)},{event:'failed',at:sample.captured_at,commit:'b'.repeat(40)}],history_partial:true,skipped:1};
+  await load({...sample,schema:2,deployment:dep});await p.locator('#deployState').filter({hasText:'Manifest match'}).waitFor();assert.match(await p.locator('#deployState').textContent(),/Matches/);assert.equal(await p.locator('#historyRows tr').count(),2);
+  await p.locator('#historyFilter').selectOption('risk');assert.equal(await p.locator('#historyRows tr').count(),1);assert.match(await p.locator('#historyRows').textContent(),/failed/);
+  await load({...sample,schema:2,deployment:{...dep,events:[{...dep.events[0],error:'private text'}]}});await p.locator('#status').filter({hasText:'Invalid snapshot'}).waitFor();assert.equal(await p.locator('#historyRows tr').count(),0);
   await p.locator('#clear').click();assert.match(await p.locator('#status').textContent(),/No snapshot/);
   assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
   console.log('PASS: offline snapshot import, schema rejection, stale state, language, clear, responsive',viewport.width);
