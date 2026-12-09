@@ -70,7 +70,12 @@ def browser(d,port,password):
     home=d/"browser-home";db=home/".pki/nssdb";db.mkdir(parents=True,mode=0o700)
     quiet("certutil","-N","--empty-password","-d","sql:"+str(db))
     quiet("certutil","-A","-d","sql:"+str(db),"-n","AGN disposable test CA","-t","C,,","-i",str(d/"ca.crt"))
-    env=dict(os.environ,HOME=str(home),XDG_CONFIG_HOME=str(home/".config"),XDG_DATA_HOME=str(home/".local/share"))
+    # Preserve the already-installed browser cache while isolating the trust store.
+    cache=pathlib.Path(os.environ.get("XDG_CACHE_HOME") or pathlib.Path.home()/".cache")
+    browser_path=os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or str(cache/"ms-playwright")
+    env=dict(os.environ,HOME=str(home),XDG_CONFIG_HOME=str(home/".config"),
+             XDG_DATA_HOME=str(home/".local/share"),PLAYWRIGHT_BROWSERS_PATH=browser_path,
+             NODE_EXTRA_CA_CERTS=str(d/"ca.crt"))
     subprocess.run(["node",str(ROOT/"tests/secure-browser.mjs")],
         input=json.dumps({"port":port,"password":password}),text=True,env=env,check=True,timeout=100)
 
