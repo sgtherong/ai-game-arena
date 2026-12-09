@@ -1,10 +1,11 @@
 {
   "infrastructure_version": "1.1.8",
-  "application_baseline": "1.2.2",
+  "application_baseline": "1.2.3",
   "mode": "offline-preview",
   "production_enabled": false,
   "policy_status": "draft-only",
   "help_status": "preview",
   "security_status": "offline-hardening-candidate",
-  "infrastructure_center_status": "offline-snapshot-preview"
+  "infrastructure_center_status": "offline-snapshot-preview",
+  "backup_recovery_status": "local-recovery-preview"
 }
