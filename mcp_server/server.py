@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Read-only local MCP pilot. No network, DB, shell, or request-selected file access."""
+import argparse
 import json
+import pathlib
 import sys
+sys.path.insert(0,str(pathlib.Path(__file__).resolve().parent))
+import gateway
 
 PROTOCOL = "2025-11-25"
-VERSION = "1.2.4-pilot"
+VERSION = "1.2.4-gateway-pilot"
 MAX_LINE = 16384
 GAMES = (
     {"id":"neon","name":"Neon Drift","genre":"Arcade","kind":"built-in demo"},
@@ -19,8 +23,8 @@ TOOLS = [
     ("game_catalog","Search only the three built-in offline demos; not the live catalog.",QUERY),
     ("game_detail","Read a built-in offline demo by ID.",GAME),
     ("review_status","Report availability of review data for a built-in demo; no live scores.",GAME),
-    ("infrastructure_status","Report local pilot limitations; no live host observation.",EMPTY),
-    ("backup_status","Report backup policy only; no live backup inventory or timer assertion.",EMPTY),
+    ("infrastructure_status","Read a fresh, operator-supplied infrastructure snapshot; not live.",EMPTY),
+    ("backup_status","Read a fresh, operator-supplied backup summary; timer activation not verified.",EMPTY),
 ]
 SCHEMAS = {n:s for n,_,s in TOOLS}
 def tool_list():
@@ -34,7 +38,7 @@ def valid_args(name, args):
     if name in ("game_detail","review_status"):
         return set(args)=={"game_id"} and args["game_id"] in [g["id"] for g in GAMES]
     return not args
-def call(name,args):
+def call(name,args,snapshots=None):
     if not isinstance(name,str) or name not in SCHEMAS:return result({"error":"unknown_tool"},True)
     if not valid_args(name,args):return result({"error":"invalid_arguments"},True)
     if name=="platform_info":
@@ -47,9 +51,9 @@ def call(name,args):
     elif name=="review_status":
         data={"game_id":args["game_id"],"status":"unavailable","reason":"live_review_data_not_connected","SQS":None,"CQS":None,"RQS":None}
     elif name=="infrastructure_status":
-        data={"status":"unavailable","reason":"operator_snapshot_not_connected","live":False,"service_health":None}
+        data=gateway.observe("infrastructure",(snapshots or {}).get("infrastructure"))
     else:
-        data={"status":"unavailable","reason":"operator_snapshot_not_connected","live":False,"policy":{"schedule":"03:30 Asia/Seoul","max_sets":5,"auto_delete":False,"scope":"offline_preview_local_only"},"timer_active":None,"backup_count":None}
+        data=gateway.observe("backup",(snapshots or {}).get("backup"))
     return result(data)
 
 def err(i,c,m):
@@ -68,7 +72,7 @@ def unique(pairs):
 def reject_constant(_):
     raise ValueError("nonstandard JSON")
 class Session:
-    def __init__(self):self.state="new"
+    def __init__(self,snapshots=None):self.state="new";self.snapshots=snapshots or {}
     def handle(self,x):
         if not isinstance(x,dict) or x.get("jsonrpc")!="2.0" or not isinstance(x.get("method"),str):
             return err(None,-32600,"Invalid request")
@@ -98,12 +102,16 @@ class Session:
         if method=="tools/call":
             if set(p)-{"name","arguments","_meta"}:return err(i,-32602,"Invalid call params")
             name=p.get("name")
-            res=call(name,p.get("arguments",{}))
+            res=call(name,p.get("arguments",{}),self.snapshots)
             audit(name if isinstance(name,str) and name in SCHEMAS else "unknown_tool","rejected" if res["isError"] else "ok")
             return ok(i,res)
         return err(i,-32601,"Method not found")
 def main():
-    session=Session()
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--infra-snapshot",type=pathlib.Path)
+    p.add_argument("--backup-snapshot",type=pathlib.Path)
+    a=p.parse_args()
+    session=Session({"infrastructure":a.infra_snapshot,"backup":a.backup_snapshot})
     while True:
         line=sys.stdin.buffer.readline(MAX_LINE+1)
         if not line:break
