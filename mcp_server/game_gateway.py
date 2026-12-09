@@ -3,9 +3,11 @@
 import argparse
 import datetime as dt
 import json
+import pathlib
 import re
 import sys
 import unicodedata
+sys.path.insert(0,str(pathlib.Path(__file__).resolve().parent))
 import gateway as g
 
 GAME_ID=re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}\Z")
