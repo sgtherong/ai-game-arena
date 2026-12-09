@@ -211,6 +211,7 @@ function renderBackup(){
 }
 
 function render(){
+ $('mcpLink').textContent=T('MCP 관리 센터','MCP Management Center');
  document.documentElement.lang=lang?'en':'ko';$('lang').textContent=lang?'한국어':'English';
  $('title').textContent=T('인프라 관리 센터','Infrastructure Center');$('intro').textContent=T('관리자가 수동으로 수집한 상태 스냅샷을 조회합니다. 실시간 연결이나 관리자 인증 기능은 없습니다.','Inspect a manually collected operator snapshot. No live connection or administrator authentication.');
  $('importTitle').textContent=T('서버 스냅샷 불러오기','Import server snapshot');$('importNote').textContent=T('로컬 JSON만 읽으며 업로드·저장하지 않습니다. 출처와 내용은 인증되지 않습니다.','Read local JSON only; no upload or persistence. Snapshot origin and contents are not authenticated.');

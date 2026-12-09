@@ -1,0 +1,9 @@
+/* MCP management: v1.2.3 visual system, accessible state labels, no gradients. */
+.mcp-main{max-width:1280px}.mcp-back{display:inline-block;margin-bottom:18px;color:var(--accent);text-decoration:none;font-size:14px}.mcp-back:hover{text-decoration:underline}
+.mcp-main .hero{border:1px solid var(--border);border-radius:14px;background:#182331;padding:24px;margin-bottom:20px}.mcp-main .hero p:last-child{margin-bottom:0}
+.mcp-controls,.mcp-section{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.mcp-section{justify-content:space-between;margin-bottom:12px}.mcp-section p,.mcp-import p{margin:6px 0 14px}.mcp-controls label,.mcp-section label{font-size:14px;color:var(--muted)}.mcp-controls input{min-width:0;max-width:100%}
+.mcp-main table{min-width:630px}.mcp-main td:first-child{font-family:ui-monospace,monospace;font-size:13px;color:#e4eef8}.mcp-main .metric strong{font-size:clamp(20px,3vw,28px)}
+.mcp-state{display:inline-flex;align-items:center;gap:6px;font-weight:650}.mcp-state:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}.mcp-state.neutral{color:#b1bfce}.mcp-state.bad{color:#ffabab}.mcp-state.good{color:#9ce6b3}.mcp-state.warn{color:#ffd093}
+.mcp-main .tableWrap:focus-visible{outline:2px solid var(--agn-focus);outline-offset:3px}.mcp-main td{overflow-wrap:anywhere}.mcp-main #status{margin-bottom:0}
+@media(max-width:700px){.mcp-main .hero{padding:16px}.mcp-section{align-items:flex-start}.mcp-section label{width:100%}.mcp-main .grid{grid-template-columns:repeat(2,minmax(0,1fr))}.mcp-controls input{width:100%}}
+@media(max-width:350px){.mcp-main .grid{grid-template-columns:minmax(0,1fr)}}

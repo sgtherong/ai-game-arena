@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>MCP Management Center | AI GAMENOVENT</title><link rel="stylesheet" href="center.css"><link rel="stylesheet" href="mcp.css"><script defer src="../assets/language.js"></script><script defer src="mcp.js"></script></head>
+<body><header><a href="../">AI GAMENOVENT</a><span>OPERATIONS / MCP</span><button id="lang" type="button">English</button></header>
+<main class="mcp-main">
+<a class="mcp-back" href="center.html" id="back">← 인프라 관리 센터</a>
+<div class="hero"><div><p class="eyebrow">AI INTEGRATIONS / LOCAL PILOT</p><h1 id="title">MCP 관리 센터</h1><p id="intro"></p></div><span id="mode">OFFLINE PREVIEW</span></div>
+<section class="panel mcp-import"><h2 id="importTitle"></h2><p id="importNote"></p><div class="mcp-controls"><label for="file" id="fileLabel"></label><input type="file" id="file" accept=".json,application/json"><button type="button" id="clear"></button></div><p id="status" role="status" aria-live="polite"></p></section>
+<div class="grid" id="metrics" aria-label="Overview"></div>
+<section class="panel"><div class="mcp-section"><div><h2 id="registryTitle"></h2><p id="registryNote"></p></div><label><span id="filterLabel"></span> <select id="filter"><option value="all">All</option><option value="attention">Attention</option><option value="available">Available</option></select></label></div><div class="tableWrap" role="region" tabindex="0" aria-labelledby="registryTitle"><table><thead id="head"></thead><tbody id="rows"></tbody></table></div></section>
+<div class="split"><section class="panel"><h2 id="securityTitle"></h2><dl id="security"></dl><p id="securityNote"></p></section><section class="panel"><h2 id="costTitle"></h2><dl id="cost"></dl><p id="costNote"></p></section></div>
+<section class="panel"><h2 id="auditTitle"></h2><p id="auditNote"></p><div class="tableWrap" role="region" tabindex="0" aria-labelledby="auditTitle"><table><thead id="auditHead"></thead><tbody id="auditRows"></tbody></table></div></section>
+<footer id="footer"></footer>
+</main></body></html>
