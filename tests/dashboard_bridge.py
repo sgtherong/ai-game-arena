@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+import datetime as dt,json,os,pathlib,pwd,sys,tempfile,unittest
+ROOT=pathlib.Path(__file__).resolve().parents[1]
+sys.path[:0]=[str(ROOT/"tests"),str(ROOT/"security/admin-access")]
+from mcp_gateway import infra,backup,gateway
+import dashboard_bridge as b
+class Bridge(unittest.TestCase):
+    def setUp(self):
+        self.assertEqual(os.geteuid(),0)
+        self.tmp=tempfile.TemporaryDirectory();self.root=pathlib.Path(self.tmp.name);self.root.chmod(0o711)
+        self.runtime=self.root/"runtime";self.runtime.mkdir(mode=0o711);self.runtime.chmod(0o711)
+        self.feed=self.root/"feed";self.feed.mkdir(mode=0o750);self.feed.chmod(0o750)
+        self.user=pwd.getpwnam("nobody")
+        self.t=dt.datetime.now(dt.timezone.utc)
+        self.source=ROOT/"mcp_server"
+    def tearDown(self):self.tmp.cleanup()
+    def read(self,k):
+        return json.dumps(gateway.project(k,(infra if k=="infrastructure" else backup)(self.t))).encode()
+    def run_cycle(self,reader):
+        return b.cycle(self.runtime,self.source,self.feed,self.user.pw_uid,self.user.pw_gid,reader,0)
+    def report(self):return json.loads((self.feed/"report.json").read_text())
+    def test_real_unprivileged_worker_and_atomic_publication(self):
+        status=self.run_cycle(self.read);x=self.report()
+        self.assertEqual(status["sources"],dict.fromkeys(("infrastructure","backup","mcp"),"observed"))
+        self.assertEqual(x["backup"]["count"],1)
+        self.assertEqual(x["mcp"]["passed"],6)
+        self.assertEqual(x["infrastructure"]["health"],"healthy")
+        self.assertEqual((self.feed/"report.json").stat().st_mode&0o777,0o640)
+        self.assertEqual({p.name for p in self.feed.iterdir()},{"report.json"})
+        self.assertEqual({p.name for p in self.runtime.iterdir()},{".lock"})
+        for secret in ("private-id","raw-secret","raw-path","a"*40):self.assertNotIn(secret,json.dumps(x))
+    def test_missing_source_clears_prior(self):
+        self.run_cycle(self.read)
+        self.run_cycle(lambda k:None)
+        x=self.report()
+        self.assertIsNone(x["infrastructure"]);self.assertIsNone(x["backup"])
+    def test_invalid_input_and_worker_error(self):
+        self.run_cycle(lambda k:b"not-json")
+        self.assertIsNone(self.report()["infrastructure"])
+        from unittest.mock import patch
+        with patch.object(b,"build",side_effect=ValueError("private secret")):
+            self.run_cycle(self.read)
+        self.assertEqual([self.report()[k] for k in ("infrastructure","backup","mcp")],[None,None,None])
+    def test_symlink_blocked(self):
+        (self.feed/"report.json").symlink_to("/etc/passwd")
+        with self.assertRaises(ValueError):self.run_cycle(self.read)
+    def test_reader_permissions(self):
+        import subprocess
+        self.run_cycle(self.read)
+        p=subprocess.run(["cat",str(self.feed/"report.json")],user=self.user.pw_uid,group=self.user.pw_gid,extra_groups=[],capture_output=True)
+        self.assertNotEqual(p.returncode,0)
+    def test_unapproved_shape(self):
+        with self.assertRaises(ValueError):b.publish(self.feed,{**b.unavailable(),"secret":"bad"},0)
+if __name__=="__main__":
+    os.umask(0o077);unittest.main(verbosity=2)

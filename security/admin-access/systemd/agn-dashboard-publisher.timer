@@ -1,0 +1,9 @@
+[Unit]
+Description=AGN private dashboard report every minute
+[Timer]
+OnCalendar=*-*-* *:*:20
+AccuracySec=1s
+Persistent=false
+Unit=agn-dashboard-publisher.service
+[Install]
+WantedBy=timers.target

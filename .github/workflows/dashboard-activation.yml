@@ -1,0 +1,34 @@
+name: Private dashboard activation QA
+on:
+  push:
+    branches: [feature/v1.2.6-dashboard-activation]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  privilege-separated-publication:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: sudo python3 -I -B tests/dashboard_bridge.py
+      - run: python3 -I -B tests/operations_publish.py
+  authenticated-dashboard-regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --no-package-lock playwright@1.51.1
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libnss3-tools
+          npx playwright install --with-deps chromium
+          docker pull nginx@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236
+          python3 -I -B security/admin-access/run-tls-lab.py --dashboard
