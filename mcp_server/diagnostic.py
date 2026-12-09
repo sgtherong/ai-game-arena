@@ -15,7 +15,7 @@ import gateway as g
 NAMES=tuple(n for n,_,_ in server.TOOLS)
 REASONS=("operator_snapshot_not_connected","snapshot_not_connected","snapshot_from_future","snapshot_stale",
          "snapshot_invalid_or_unreadable","backup_inventory_unavailable","schedule_receipt_from_future",
-         "live_review_data_not_connected","version_required","not_found_or_not_authorized","no_rows","probe_failed","none")
+         "live_review_data_not_connected","version_required","not_found_or_not_authorized","no_rows","probe_failed","review_source_not_authorized","none")
 def req(i,method,params):
     return {"jsonrpc":"2.0","id":i,"method":method,"params":params}
 def diagnostic(args):
@@ -23,7 +23,7 @@ def diagnostic(args):
     scope=args.review_scope
     if bool(args.review_snapshot)!=bool(scope) or (scope and not gg.valid_id(scope,gg.UUID)):
         raise ValueError("Invalid scope")
-    cmd=[sys.executable,"-I","-B",str(pathlib.Path(__file__).resolve().with_name("server.py"))]
+    cmd=[sys.executable,"-I","-B",str(pathlib.Path(__file__).resolve().with_name("server.py")),"--profile","diagnostic"]
     for flag in ("infra_snapshot","backup_snapshot","catalog_snapshot","review_snapshot","review_scope"):
         val=getattr(args,flag)
         if val is not None:cmd.extend(["--"+flag.replace("_","-"),str(val)])

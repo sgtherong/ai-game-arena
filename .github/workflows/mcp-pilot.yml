@@ -18,6 +18,7 @@ jobs:
           python3 -I -B tests/mcp_gateway.py
           python3 -I -B tests/mcp_game_gateway.py
           python3 -I -B tests/mcp_diagnostic.py
+          python3 -I -B tests/mcp_profiles.py
   management-browser:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -44,3 +45,14 @@ jobs:
           docker pull nginx@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236
           docker tag nginx@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236 nginx:1.28-alpine
           bash tests/infrastructure.sh
+  official-sdk-client:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/mcp-sdk"
+          "$RUNNER_TEMP/mcp-sdk/bin/python" -m pip install --disable-pip-version-check 'mcp==1.26.0'
+          "$RUNNER_TEMP/mcp-sdk/bin/python" -I -B tests/mcp_sdk_client.py

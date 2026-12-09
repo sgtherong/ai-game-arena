@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "ai-gamenovent-public": {
+      "command": "/absolute/path/to/python3",
+      "args": ["-I", "-B", "/absolute/path/to/reviewed/ai-game-arena/mcp_server/server.py", "--profile", "public"]
+    }
+  }
+}

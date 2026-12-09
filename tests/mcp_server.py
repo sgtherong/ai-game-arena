@@ -11,7 +11,7 @@ INIT=request(1,"initialize",{"protocolVersion":"2025-11-25","capabilities":{},"c
 READY={"jsonrpc":"2.0","method":"notifications/initialized"}
 def run(items,extra=b"",args=()):
     raw=b"".join(json.dumps(x).encode()+b"\n" for x in items)+extra
-    p=subprocess.run([sys.executable,"-I","-B",str(SERVER),*args],input=raw,capture_output=True,timeout=5)
+    p=subprocess.run([sys.executable,"-I","-B",str(SERVER),"--profile","diagnostic",*args],input=raw,capture_output=True,timeout=5)
     return p,[json.loads(x) for x in p.stdout.splitlines()]
 def payload(r):
     return json.loads(r["result"]["content"][0]["text"])
