@@ -23,16 +23,19 @@ const key='agn.ui.language.v1';
 const browser=await chromium.launch();
 const profile=await mkdtemp(join(tmpdir(),'agn-language-'));
 let persistent;
-async function check(p,lang){assert.equal(await p.locator('html').getAttribute('lang'),lang,p.url());}
+async function check(p,lang){
+ await p.waitForFunction(expected=>document.readyState==='complete'&&document.documentElement.lang===expected&&window.AGNLanguage?.get()===expected,lang);
+ assert.equal(await p.locator('html').getAttribute('lang'),lang,p.url());
+}
 async function setup(ctx){await ctx.route('**/*',r=>r.request().url().startsWith(base)?r.continue():r.abort());const p=await ctx.newPage();p.on('pageerror',e=>{console.error(e.message)});return p}
 try{
  for(const viewport of [{width:1280,height:800},{width:390,height:844}]){
   const ctx=await browser.newContext({viewport,locale:'ko-KR'}),p=await setup(ctx),errors=[];p.on('pageerror',e=>errors.push(e.message));
   await p.goto(base);await check(p,'ko');assert.match(await p.locator('#lang').textContent(),/English/);
   await p.locator('#lang').click();await check(p,'en');assert.equal(await p.evaluate(k=>localStorage.getItem(k),key),'en');
-  await p.locator('#help-center-link120').click();await check(p,'en');
+  await Promise.all([p.waitForURL(u=>u.pathname.endsWith('/help/center.html')),p.locator('#help-center-link120').click()]);await check(p,'en');
   await p.locator('#language').click();await check(p,'ko');
-  await p.locator('#policy-link').click();await check(p,'ko');
+  await Promise.all([p.waitForURL(u=>u.pathname.endsWith('/policies/center.html')),p.locator('#policy-link').click()]);await check(p,'ko');
   for(const path of pages){await p.goto(base+path);await check(p,'ko')
    if(['','help/center.html','policies/center.html','infra/center.html'].includes(path)){
     const visual=await p.evaluate(()=>({focus:getComputedStyle(document.documentElement).getPropertyValue('--agn-focus').trim(),overflow:document.documentElement.scrollWidth-innerWidth}));
