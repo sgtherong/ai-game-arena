@@ -26,6 +26,7 @@ class Archive(unittest.TestCase):
             (p/"manifest.json").write_text(json.dumps(deploy.manifest(p)))
             refs[k]=str(p)
         (live/"state.json").write_text(json.dumps(refs))
+        (live/"history.jsonl").touch(mode=0o600)
         with contextlib.closing(h.connect(self.root/"resource-history",True)):pass
         self.rows=[]
         # Deterministic distinct dates, using real backup engine and verified files.
