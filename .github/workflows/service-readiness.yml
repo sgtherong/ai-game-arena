@@ -19,6 +19,8 @@ jobs:
           python3 -I -B tests/mcp_profiles.py
           python3 -I -B tests/operations_assistant.py
           python3 -I -B tests/operations_publish.py
+          python3 -I -B tests/backup_archive.py
+          python3 -I -B tests/backup_external.py
   isolated-admin-auth:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
@@ -59,3 +61,14 @@ jobs:
           IMAGE=postgres@sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7
           docker pull "$IMAGE"
           bash security/staging/readiness/run-lab.sh "$IMAGE"
+  independent-synthetic-db-restore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          IMAGE=postgres@sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7
+          docker pull "$IMAGE"
+          bash security/staging/backup/run-lab.sh "$IMAGE"
