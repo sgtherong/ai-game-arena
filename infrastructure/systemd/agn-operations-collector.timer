@@ -1,0 +1,11 @@
+[Unit]
+Description=Collect AI GAMENOVENT operations snapshots every five minutes
+
+[Timer]
+OnCalendar=*-*-* *:00/5:00
+AccuracySec=1s
+Persistent=false
+Unit=agn-operations-collector.service
+
+[Install]
+WantedBy=timers.target

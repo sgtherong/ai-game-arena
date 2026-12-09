@@ -1,0 +1,28 @@
+[Unit]
+Description=AI GAMENOVENT bounded local operations snapshot collection
+ConditionPathIsDirectory=/var/lib/ai-gamenovent/operations-collector
+ConditionPathExists=/var/lib/ai-gamenovent/source-v125-collector/operations_collect.py
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+ExecStart=/usr/bin/python3 -I -B /var/lib/ai-gamenovent/source-v125-collector/operations_collect.py run
+TimeoutStartSec=100
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ReadWritePaths=/var/lib/ai-gamenovent/operations-collector
+MemoryMax=256M
+CPUQuota=50%
+TasksMax=16
