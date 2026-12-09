@@ -7,7 +7,10 @@ sys.path.insert(0,str(ROOT/"mcp_server"))
 import operations_collect as c
 class Collector(unittest.TestCase):
     def setUp(self):
-        self.tmp=tempfile.TemporaryDirectory(dir=ROOT)
+        # Production deliberately rejects writable ancestors such as /tmp.
+        # A checkout may live under /tmp on an operator host; keep test
+        # storage under the current user's trusted home, not the checkout.
+        self.tmp=tempfile.TemporaryDirectory(prefix="agn-collector-test-",dir=pathlib.Path.home().resolve())
         self.root=pathlib.Path(self.tmp.name)
         self.t=dt.datetime(2026,12,9,4,0,tzinfo=dt.timezone.utc)
         self.calls=[]
@@ -58,6 +61,18 @@ class Collector(unittest.TestCase):
             with self.assertRaises(OSError):self.run_once()
         (self.root/"unexpected").touch()
         with self.assertRaises(ValueError):self.run_once()
+    def test_writable_ancestor_rejected(self):
+        with tempfile.TemporaryDirectory(prefix="agn-collector-unsafe-",dir=pathlib.Path.home().resolve()) as tmp:
+            parent=pathlib.Path(tmp)
+            child=parent/"store"
+            child.mkdir(mode=0o700)
+            parent.chmod(0o777)
+            try:
+                with self.assertRaises(ValueError):c.private_dir(child)
+                with self.assertRaises(ValueError):c.run(child,self.reader,self.clock)
+                self.assertEqual(self.calls,[])
+            finally:
+                parent.chmod(0o700)
     def test_tamper_and_clock(self):
         self.run_once()
         self.t-=dt.timedelta(seconds=60)
