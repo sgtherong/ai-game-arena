@@ -47,6 +47,12 @@ dock exec -i "$NAME" psql -X -v ON_ERROR_STOP=1 -U postgres -d agn_rls_lab < sec
 echo "===== ANTI-ABUSE OBSERVATION-ONLY CANDIDATE ====="
 dock exec -i "$NAME" psql -X -v ON_ERROR_STOP=1 -U postgres -d agn_rls_lab < security/staging/anti-abuse/candidate.sql
 dock exec -i "$NAME" psql -X -v ON_ERROR_STOP=1 -U postgres -d agn_rls_lab < security/staging/anti-abuse/checks.sql
+if [ "${ARENA_VERSION_READ_CHECK:-}" = 1 ]; then
+  echo "===== PUBLIC VERSION READ BOUNDARY ====="
+  for f in supabase/schema/arena_version_read_api.sql supabase/schema/arena_version_read_cutover.sql security/staging/readiness/version-read-checks.sql; do
+    dock exec -i "$NAME" psql -X -v ON_ERROR_STOP=1 -U postgres -d agn_rls_lab < "$f"
+  done
+fi
 cleanup
 trap - EXIT
 test -z "$(dock ps -aq --filter "name=^/$NAME$")"
