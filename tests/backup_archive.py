@@ -209,5 +209,51 @@ class Archive(unittest.TestCase):
             self.assertFalse(low["archive_move_available"])
         self.assertTrue(a.rotation_plan(self.root)["archive_move_available"])
         self.assertEqual(counts, tuple(len(list((self.root / name).iterdir())) for name in ("backups", "backup-archive")))
+
+    def scheduled_slot_fixture(self):
+        newest=self.create_at(12,10)
+        def ref(row):return {"id":row["backup"],"sha256":row["manifest_sha256"]}
+        at=dt.datetime(2026,12,9,18,30,tzinfo=dt.timezone.utc)
+        receipt=ref(self.rows[-1])
+        control=self.root/"backup-control"
+        s.save(control,{"schema":1,"attempt_day":s.day(at),"attempt_at":s.stamp(at),"status":"verified",
+                        "backup":receipt,"last_success":receipt})
+        restore=dict.fromkeys(("verified","manifest_digest_match","encrypted_package_sha256_match",
+                               "isolated_copy_drill","temporary_copy_removed"),True)
+        restore["source_host_required"]=False
+        evidence={"schema":1,"important":[ref(self.rows[0])],"independent_restores":[
+            {**ref(newest),"package_sha256":"f"*64,"verified_at":"2026-12-10T04:00:00Z",
+             "independent_device_verified":True,"restore":restore}]}
+        p=control/"rotation-evidence.json"
+        p.write_text(json.dumps(evidence));p.chmod(0o600)
+        return at+dt.timedelta(days=1),p
+
+    def test_scheduled_slot_opt_in_and_keep_policy(self):
+        at,evidence=self.scheduled_slot_fixture()
+        self.assertEqual(s.run(self.root,at)["outcome"],"quota_blocked")
+        self.assertEqual(a.plan(self.root)["archive_count"],0)
+        result=s.run(self.root,at+dt.timedelta(days=1),slot_evidence=evidence)
+        self.assertEqual(result["outcome"],"verified")
+        with a.inventory(self.root) as (_,_,receipt,active,saved):
+            self.assertEqual((len(active),len(saved)),(5,1))
+            self.assertEqual(saved[0]["id"],self.rows[1]["backup"])
+            self.assertIn(self.rows[0]["backup"],{r["id"] for r in active})
+            self.assertIn(receipt["last_success"]["id"],{r["id"] for r in active})
+
+    def test_scheduled_slot_failed_create_does_not_move_again(self):
+        at,evidence=self.scheduled_slot_fixture()
+        with patch.object(b,"copy_db",side_effect=ValueError("interrupted after move")):
+            self.assertEqual(s.run(self.root,at,slot_evidence=evidence)["outcome"],"failed")
+        self.assertEqual((a.plan(self.root)["active_count"],a.plan(self.root)["archive_count"]),(4,1))
+        self.assertEqual(s.run(self.root,at,slot_evidence=evidence)["outcome"],"already_attempted")
+        self.assertEqual(s.run(self.root,at+dt.timedelta(days=1),slot_evidence=evidence)["outcome"],"verified")
+        self.assertEqual(a.plan(self.root)["archive_count"],1)
+
+    def test_scheduled_slot_requires_evidence_and_lock(self):
+        at,evidence=self.scheduled_slot_fixture()
+        self.assertEqual(s.run(self.root,at,slot_evidence=evidence.with_name("missing.json"))["outcome"],"quota_blocked")
+        with b.locked(self.root/"backup-archive"/".lock",True):
+            self.assertEqual(s.run(self.root,at+dt.timedelta(days=1),slot_evidence=evidence)["outcome"],"failed")
+        self.assertEqual((a.plan(self.root)["active_count"],a.plan(self.root)["archive_count"]),(5,0))
 if __name__=="__main__":
     os.umask(0o077);unittest.main(verbosity=2)

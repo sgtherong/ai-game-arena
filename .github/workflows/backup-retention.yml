@@ -23,7 +23,7 @@ jobs:
           systemd-analyze calendar '*-*-* 03:30:00 Asia/Seoul'
   dashboard-regression:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -36,3 +36,11 @@ jobs:
       - run: npm install --no-save --no-package-lock playwright@1.51.1
       - run: npx playwright install --with-deps chromium
       - run: node tests/operations-center.mjs
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libnss3-tools
+          docker pull nginx@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236
+          python3 -I -B security/admin-access/run-tls-lab.py --dashboard
+      - run: |
+          docker tag nginx@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236 nginx:1.28-alpine
+          bash tests/infrastructure.sh

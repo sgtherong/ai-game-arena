@@ -35,10 +35,12 @@ def save(control,state):
         p.replace(control/"state.json");b.sync_dir(control)
     finally:
         if p.exists():p.unlink()
-def run(root,now=None):
+def run(root,now=None,slot_evidence=None,slot_archive_limit=None):
     t=now_utc() if now is None else now
     if t.tzinfo is None:raise ValueError("Timezone required")
     d=day(t);control=root/"backup-control"
+    if slot_evidence is None and slot_archive_limit is not None:
+        raise ValueError("Scheduled archival requires explicit protection evidence")
     b.directory(root,True);b.directory(control,True)
     with b.locked(control/".lock",True,True):
         old=read_state(control)
@@ -49,7 +51,14 @@ def run(root,now=None):
         state={"schema":1,"attempt_day":d,"attempt_at":stamp(t),"status":"running","backup":None,"last_success":old["last_success"] if old else None}
         save(control,state)
         try:
-            x=b.create(root)
+            if slot_evidence is None:
+                x=b.create(root)
+            else:
+                # Deferred import keeps the ordinary scheduler independent of the archive tool.
+                import backup_archive as archive
+                limit = archive.DEFAULT_ARCHIVES if slot_archive_limit is None else slot_archive_limit
+                archive.check_archive_limit(limit)
+                x=b.create(root,prepare_slot=lambda:archive.reserve_scheduled_slot(root,old,t,slot_evidence,limit))
             if x.get("verified") is not True or x.get("production_db_included") is not False:raise ValueError("Unexpected backup result")
             ref={"id":x["backup"],"sha256":x["manifest_sha256"]}
             if not b.NAME.fullmatch(ref["id"]) or not b.HEX.fullmatch(ref["sha256"]):raise ValueError("Invalid created reference")
@@ -71,9 +80,14 @@ def status(root):
 def main():
     os.umask(0o077)
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("command",choices=["run","status"]);a=p.parse_args()
+    p.add_argument("command",choices=["run","status"])
+    p.add_argument("--slot-evidence",type=pathlib.Path,help="Opt in to moving at most one unprotected set when full")
+    p.add_argument("--slot-archive-limit",type=int,help="Approved archive write limit for opted-in runs")
+    a=p.parse_args()
+    if a.command!="run" and (a.slot_evidence is not None or a.slot_archive_limit is not None):
+        p.error("Scheduled slot options apply only to run")
     try:
-        x=run(ROOT) if a.command=="run" else status(ROOT)
+        x=run(ROOT,slot_evidence=a.slot_evidence,slot_archive_limit=a.slot_archive_limit) if a.command=="run" else status(ROOT)
         # No raw errors, paths, payloads or digest in the journal. Status command
         # is private operator output and may show local receipt identifiers.
         if a.command=="run":

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Manual local retention vault. Never deletes, overwrites, restores or auto-archives a backup."""
+"""Local retention vault for manual archival and explicitly enabled scheduled slot preparation."""
 import argparse,contextlib,datetime as dt,itertools,json,os,pathlib,shutil,stat,sys
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parent))
 import backup_recovery as b
@@ -96,7 +96,7 @@ def retention(rows, mandatory, now):
     for bucket in daily:
         if bucket and kept.isdisjoint(bucket):
             kept.add(bucket[0])
-    # At most four uncovered weeks and ten sets. Choose weekly representatives
+    # At most four uncovered weeks. Choose weekly representatives
     # that also cover the most remaining months, with newest-first tie breaking.
     choices = itertools.product(*(bucket for bucket in weekly if bucket and kept.isdisjoint(bucket)))
     def months_covered(selected):
@@ -139,21 +139,25 @@ def rotation_evidence(path, rows, now):
         restored[entry["id"]] = entry["verified_at"]
     return important, restored
 
+def retention_context(rows, archives, receipt, now, evidence):
+    require(now.utcoffset() is not None)
+    ordered = sorted(rows + archives, key=lambda r: r["id"], reverse=True)
+    by_id = {r["id"]: r for r in ordered}
+    require(len(by_id) == len(ordered) and all(timestamp(r["created_at"]) <= now for r in ordered))
+    active_by_id = {r["id"]: r for r in rows}
+    if receipt:
+        require(timestamp(receipt["attempt_at"]) <= now)
+        for ref in (receipt["backup"], receipt["last_success"]):
+            if ref:
+                require(ref["id"] in active_by_id and active_by_id[ref["id"]]["sha256"] == ref["sha256"])
+    important, restored = rotation_evidence(evidence, by_id, now)
+    kept, coverage = retention(ordered, protected(rows, receipt) | important, now)
+    return important, restored, kept, coverage
+
 def rotation_plan(root, evidence=None, private=False, now=None, archive_limit=DEFAULT_ARCHIVES):
     with inventory(root) as (active, vault, receipt, rows, archives):
         now = schedule.now_utc() if now is None else now
-        require(now.utcoffset() is not None)
-        ordered = sorted(rows + archives, key=lambda r: r["id"], reverse=True)
-        by_id = {r["id"]: r for r in ordered}
-        require(len(by_id) == len(ordered) and all(timestamp(r["created_at"]) <= now for r in ordered))
-        active_by_id = {r["id"]: r for r in rows}
-        if receipt:
-            require(timestamp(receipt["attempt_at"]) <= now)
-            for ref in (receipt["backup"], receipt["last_success"]):
-                if ref:
-                    require(ref["id"] in active_by_id and active_by_id[ref["id"]]["sha256"] == ref["sha256"])
-        important, restored = rotation_evidence(evidence, by_id, now)
-        kept, coverage = retention(ordered, protected(rows, receipt) | important, now)
+        important, restored, kept, coverage = retention_context(rows, archives, receipt, now, evidence)
         space = shutil.disk_usage(active)
         state, eligible = capacity(rows, archives, receipt, space.free, archive_limit)
         active_bytes = sum(r["bytes"] for r in rows)
@@ -193,6 +197,37 @@ def initialize(root):
     b.directory(vault,True)
     with b.locked(vault/".lock",True,True):
         enumerate_sets(vault,MAX_ARCHIVES)
+
+def move_set(active, vault, row):
+    name, expected = row["id"], row["sha256"]
+    src, dst = active/name, vault/name
+    require(not dst.exists() and not dst.is_symlink())
+    require(src.stat().st_dev == vault.stat().st_dev)
+    b.verify_set(src, expected)
+    # An interrupted move leaves the set at one location on the same filesystem.
+    src.rename(dst)
+    b.sync_dir(vault)
+    b.sync_dir(active)
+    b.verify_set(dst, expected)
+    require(not src.exists() and not src.is_symlink())
+
+def reserve_scheduled_slot(root, receipt, now, evidence, archive_limit=DEFAULT_ARCHIVES):
+    """Called on quota failure with the scheduler's control and active locks already held."""
+    active, vault = root/"backups", root/"backup-archive"
+    if (not receipt or receipt["status"] == "running" or not vault.is_dir()
+            or not evidence.is_file() or shutil.disk_usage(active).free < RESERVE + 2*b.MAX_SET):
+        raise b.BackupQuotaError("No approved scheduled slot can be reserved")
+    b.directory(vault, True)
+    with b.locked(vault/".lock", True):
+        rows = enumerate_sets(active, b.MAX_SETS)
+        archives = enumerate_sets(vault, MAX_ARCHIVES)
+        _, restored, kept, _ = retention_context(rows, archives, receipt, now, evidence)
+        _, eligible = capacity(rows, archives, receipt, shutil.disk_usage(active).free, archive_limit)
+        selected = next((row for row in eligible if row["id"] not in kept and row["id"] not in restored), None)
+        if selected is None:
+            raise b.BackupQuotaError("No unprotected archive candidate")
+        move_set(active, vault, selected)
+
 def archive(root,name,expected,archive_limit=DEFAULT_ARCHIVES):
     require(b.NAME.fullmatch(name) is not None and b.HEX.fullmatch(expected) is not None)
     with inventory(root,True) as (active,vault,receipt,rows,archives):
@@ -200,16 +235,7 @@ def archive(root,name,expected,archive_limit=DEFAULT_ARCHIVES):
         require(state["disk_reserve_ok"])
         selected=next((v for v in eligible if v["id"]==name),None)
         require(selected is not None and selected["sha256"]==expected)
-        src=active/name;dst=vault/name
-        require(not dst.exists() and not dst.is_symlink())
-        require(src.stat().st_dev==vault.stat().st_dev)
-        b.verify_set(src,expected)
-        # Same filesystem atomic move preserves every byte; no copy/delete fallback.
-        src.rename(dst)
-        b.sync_dir(vault);b.sync_dir(active)
-        # Failure after rename is reported, not hidden; data remains in vault.
-        b.verify_set(dst,expected)
-        require(not src.exists() and not src.is_symlink())
+        move_set(active,vault,selected)
         return {"archived":True,"active_count":len(rows)-1,"archive_count":len(archives)+1,
                 "manifest_digest_match":True,"automatic_deletion":False,"offsite_verified":False,
                 "production_db_included":False,"service_activation":False}

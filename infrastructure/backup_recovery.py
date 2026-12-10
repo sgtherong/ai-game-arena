@@ -119,12 +119,18 @@ def capacity(root):
         count+=1;total+=size
     if count>=MAX_SETS or total+MAX_SET>MAX_TOTAL:raise BackupQuotaError("Backup quota reached; manual archival required")
     if shutil.disk_usage(root).free<2*1024**3+MAX_SET:raise ValueError("Insufficient disk reserve")
-def create(root):
+def create(root, prepare_slot=None):
     directory(root,True)
     store=root/"backups";live=root/"infra-preview";resource=root/"resource-history"
     directory(store,True);directory(live,True);directory(live/"releases")
     with locked(store/".lock",True,True):
-        capacity(store)
+        try:
+            capacity(store)
+        except BackupQuotaError:
+            if prepare_slot is None:
+                raise
+            prepare_slot()
+            capacity(store)
         temp=pathlib.Path(tempfile.mkdtemp(prefix=".pending-",dir=store))
         try:
             # Deployment state and release copy protected by shared deploy lock.
