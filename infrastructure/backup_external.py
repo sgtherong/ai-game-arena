@@ -53,14 +53,19 @@ def copy_verified(source,destination,name,expected):
         return {"copied":True,"source_preserved":True,"bytes":original["bytes"],
                 "manifest_digest_match":True,"production_db_included":False,
                 "service_activation":False,"offsite_verified":False}
-def transfer(root,destination,name,expected,source_kind):
-    separate(root,destination)
+@contextlib.contextmanager
+def verified_source(root,name,expected,source_kind):
     require(source_kind in ("active","archive"))
     with a.inventory(root) as (active,vault,receipt,rows,archives):
         candidates=rows if source_kind=="active" else archives
         row=next((v for v in candidates if v["id"]==name),None)
         require(row is not None and row["sha256"]==expected)
-        return copy_verified((active if source_kind=="active" else vault)/name,destination,name,expected)
+        yield (active if source_kind=="active" else vault)/name
+
+def transfer(root,destination,name,expected,source_kind):
+    separate(root,destination)
+    with verified_source(root,name,expected,source_kind) as source:
+        return copy_verified(source,destination,name,expected)
 def verify_external(destination,name,expected,drill=False):
     require(b.NAME.fullmatch(name) is not None and b.HEX.fullmatch(expected) is not None)
     b.directory(destination,True)

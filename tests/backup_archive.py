@@ -60,6 +60,38 @@ class Archive(unittest.TestCase):
         s.save(self.root/"backup-control",{"schema":1,"attempt_day":s.day(t),"attempt_at":s.stamp(t),"status":"verified","backup":ref,"last_success":ref})
         self.assertEqual(a.plan(self.root)["eligible_count"],1)
         with self.assertRaises(ValueError):a.archive(self.root,row["backup"],row["manifest_sha256"])
+    def test_one_slot_recovered_with_existing_archive_and_receipt(self):
+        old=self.rows[0]
+        a.archive(self.root,old["backup"],old["manifest_sha256"])
+        for _ in range(2):
+            b.create(self.root)
+        control=self.root/"backup-control"
+        protected=self.rows[1]
+        now=s.now_utc()
+        ref={"id":protected["backup"],"sha256":protected["manifest_sha256"]}
+        receipt={"schema":1,"attempt_day":s.day(now),"attempt_at":s.stamp(now),
+                 "status":"verified","backup":ref,"last_success":ref}
+        s.save(control,receipt)
+
+        vault=self.root/"backup-archive"
+        lock=(vault/".lock").stat()
+        plan=a.plan(self.root,private=True)
+        self.assertEqual((plan["active_count"],plan["archive_count"],plan["remaining_slots"]),(5,1,0))
+        self.assertNotIn(ref["id"],{row["id"] for row in plan["candidates"]})
+        candidate=plan["candidates"][0]
+        result=a.archive(self.root,candidate["id"],candidate["sha256"])
+        self.assertEqual((result["active_count"],result["archive_count"]),(4,2))
+        self.assertTrue(b.verify_set(vault/old["backup"],old["manifest_sha256"])["verified"])
+        self.assertEqual((vault/".lock").stat().st_ino,lock.st_ino)
+
+        new=b.create(self.root)
+        drill=b.drill(self.root,new["backup"],new["manifest_sha256"])
+        self.assertTrue(drill["verified"])
+        self.assertTrue(drill["temporary_copy_removed"])
+        self.assertFalse(drill["service_activation"])
+        self.assertEqual(s.read_state(control),receipt)
+        final=a.plan(self.root)
+        self.assertEqual((final["active_count"],final["archive_count"]),(5,2))
     def test_running_lock_and_capacity(self):
         row=self.rows[0];t=s.now_utc()
         s.save(self.root/"backup-control",{"schema":1,"attempt_day":s.day(t),"attempt_at":s.stamp(t),"status":"running","backup":None,"last_success":None})
