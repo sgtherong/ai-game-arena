@@ -43,7 +43,7 @@ if(role==='admin'){await page.locator('.arena-profile summary').click();await pa
 assert.deepEqual(errors,[],name+' page errors');await context.close();console.log('PASS '+name);
 }
 for(const [name,viewport,mobile] of [['practice-desktop',{width:1280,height:900},false],['practice-mobile',{width:390,height:844},true]]){
- const context=await browser.newContext({viewport,hasTouch:mobile,isMobile:mobile});const page=await context.newPage();let errors=[];page.on('pageerror',e=>errors.push(e.message));
+ const context=await browser.newContext({viewport,hasTouch:mobile,isMobile:mobile,locale:'en-US'});const page=await context.newPage();let errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto(base+'practice/');await page.locator('.game-card').first().waitFor();assert.match(await page.title(),/AI GAMENOVENT/);assert.match(await page.locator('header .brand').innerText(),/AI GAMENOVENT/);assert.equal(await page.locator('.game-card').count(),7);
  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),name+' horizontal overflow');
  for(const id of ['meteor','courier','breaker','signal','circuit','runner','pulse']){
@@ -63,7 +63,7 @@ for(const [name,viewport,mobile] of [['practice-desktop',{width:1280,height:900}
  assert.deepEqual(errors,[],name+' page errors');await context.close();
 }
 for(const [name,viewport,mobile] of [['courier-desktop',{width:1280,height:900},false],['courier-mobile',{width:390,height:844},true]]){
- const context=await browser.newContext({viewport,hasTouch:mobile,isMobile:mobile});const page=await context.newPage();let errors=[];page.on('pageerror',e=>errors.push(e.message));
+ const context=await browser.newContext({viewport,hasTouch:mobile,isMobile:mobile,locale:'en-US'});const page=await context.newPage();let errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto(base+'games/skyline-courier/');await page.locator('#districts .district').first().waitFor();
  assert.equal(await page.locator('#districts .district').count(),3);assert(await page.locator('[data-route="1"]').isDisabled());assert(await page.locator('[data-upgrade="0"]').isDisabled());assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
  await page.locator('#start').click();await page.locator('#board').waitFor({state:'visible'});

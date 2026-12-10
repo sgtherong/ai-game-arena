@@ -131,9 +131,18 @@ select lab.ok('service role retains review source SELECT',
 reset role;
 
 select set_config('request.jwt.claim.sub','',true);
-update public.versions set status='superseded' where id='10000000-0000-4000-8000-000000000081';
-update public.versions set status='approved' where id='10000000-0000-4000-8000-000000000082';
-update public.games set active='10000000-0000-4000-8000-000000000082' where id='version-read-a';
+update public.versions
+set ai_status='passed', ai_score=90, ai_package_sha=repeat('b',64),
+    cqs_status='completed', cqs_score=80, cqs_grade='A', release_class='service'
+where id='10000000-0000-4000-8000-000000000082';
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000084',true);
+select public.review_version('10000000-0000-4000-8000-000000000082',true,'Synthetic approval');
+reset role;
+select lab.ok('review RPC records approval and supersedes previous version',
+  exists(select 1 from public.admin_audit where action='version_approved'
+         and target='10000000-0000-4000-8000-000000000082')
+  and (select status='superseded' from public.versions where id='10000000-0000-4000-8000-000000000081'));
 set local role anon;
 select set_config('request.jwt.claim.sub','',true);
 select lab.ok('catalog and detail switch to the same replacement version',
