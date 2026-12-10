@@ -1,0 +1,26 @@
+[Unit]
+Description=AGN private dashboard snapshot preparation
+After=agn-operations-collector.service
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I -B /var/lib/ai-gamenovent/dashboard-activation/dashboard_pipeline.py prepare
+User=root
+Group=root
+RuntimeDirectory=agn-dashboard-publisher
+RuntimeDirectoryMode=0711
+RuntimeDirectoryPreserve=yes
+UMask=0077
+TimeoutStartSec=45
+MemoryMax=192M
+CPUQuota=50%
+TasksMax=16
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER
+ReadWritePaths=/var/lib/ai-gamenovent/dashboard-activation/feed
+ReadWritePaths=/var/lib/ai-gamenovent/operations-collector/.lock

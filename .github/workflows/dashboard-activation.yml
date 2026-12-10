@@ -15,6 +15,7 @@ jobs:
           persist-credentials: false
       - run: sudo python3 -I -B tests/dashboard_bridge.py
       - run: python3 -I -B tests/operations_publish.py
+      - run: sudo GITHUB_ACTIONS=true python3 -I -B tests/dashboard_systemd_pipeline.py
   authenticated-dashboard-regression:
     runs-on: ubuntu-24.04
     timeout-minutes: 12

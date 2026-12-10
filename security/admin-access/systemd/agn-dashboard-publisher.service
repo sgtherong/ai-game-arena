@@ -1,15 +1,15 @@
 [Unit]
 Description=AGN private dashboard sanitized report publication
-After=agn-operations-collector.service
+Requires=agn-dashboard-prepare.service
+Wants=agn-dashboard-worker.service
+After=agn-dashboard-prepare.service agn-dashboard-worker.service
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 -I -B /var/lib/ai-gamenovent/dashboard-activation/dashboard_bridge.py
+ExecStart=/usr/bin/python3 -I -B /var/lib/ai-gamenovent/dashboard-activation/dashboard_pipeline.py publish
 User=root
 Group=root
 UMask=0077
-RuntimeDirectory=agn-dashboard-publisher
-RuntimeDirectoryMode=0711
-TimeoutStartSec=60
+TimeoutStartSec=45
 MemoryMax=192M
 CPUQuota=50%
 TasksMax=16
@@ -20,6 +20,6 @@ PrivateTmp=yes
 PrivateDevices=yes
 PrivateNetwork=yes
 RestrictAddressFamilies=AF_UNIX
-CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_SETUID CAP_SETGID
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER
+ReadWritePaths=/run/agn-dashboard-publisher
 ReadWritePaths=/var/lib/ai-gamenovent/dashboard-activation/feed
-ReadWritePaths=/var/lib/ai-gamenovent/operations-collector/.lock
