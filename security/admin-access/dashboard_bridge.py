@@ -46,6 +46,36 @@ def valid_shape(x):
     require(b is None or (keys(b,"captured_at count max_sets total_bytes max_bytes failed schedule_receipt timer_active offsite_verified production_db_included") and b["offsite_verified"] is False and b["production_db_included"] is False and b["timer_active"] is None and (b["schedule_receipt"] is None or keys(b["schedule_receipt"],"status attempt_at"))))
     require(m is None or (keys(m,"captured_at registered passed remote_enabled paid_api_used") and m["remote_enabled"] is False and m["paid_api_used"] is False and m["registered"]==6 and type(m["passed"]) is int and 0<=m["passed"]<=6))
     return x
+
+def rotation_snapshot(feed, now):
+    # Optional operator snapshot. The worker and the HTTPS reader cannot supply it.
+    try:
+        fd = os.open(feed / ".backup-rotation.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as f:
+            s = os.fstat(f.fileno())
+            require(stat.S_ISREG(s.st_mode) and s.st_uid == 0 and s.st_nlink == 1
+                    and stat.S_IMODE(s.st_mode) == 0o600 and 0 < s.st_size <= 2048)
+            raw = f.read(2049)
+        require(len(raw) <= 2048)
+        x = json.loads(raw)
+        require(keys(x, "captured_at archive_count archive_bytes daily weekly monthly next_backup_ready "
+                        "independent_verified_at physical_offsite_verified"))
+        require(type(x["next_backup_ready"]) is bool and x["physical_offsite_verified"] is False)
+        for field, limit in (("archive_count", 5), ("archive_bytes", 480 * 1024**2),
+                             ("daily", 7), ("weekly", 4), ("monthly", 3)):
+            require(type(x[field]) is int and 0 <= x[field] <= limit)
+        require(x["archive_bytes"] <= x["archive_count"] * 96 * 1024**2)
+        captured = dt.datetime.strptime(x["captured_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc)
+        require(captured.strftime("%Y-%m-%dT%H:%M:%SZ") == x["captured_at"])
+        require(0 <= (now - captured).total_seconds() <= 900)
+        verified = x["independent_verified_at"]
+        if verified is not None:
+            recorded = dt.datetime.strptime(verified, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc)
+            require(recorded <= captured and recorded.strftime("%Y-%m-%dT%H:%M:%SZ") == verified)
+        return x
+    except (OSError, ValueError, TypeError, RecursionError):
+        return None
+
 def build(runtime,source,uid,gid,reader=collect):
     require(os.geteuid()==0 and uid>0 and gid>0)
     check_dir(runtime,0o711)
@@ -76,6 +106,9 @@ def build(runtime,source,uid,gid,reader=collect):
 def publish(feed,x,reader_gid=101):
     check_dir(feed,0o750,reader_gid)
     x=valid_shape(x)
+    rotation = rotation_snapshot(feed, dt.datetime.now(dt.timezone.utc))
+    if rotation is not None and rotation["captured_at"] <= x["captured_at"]:
+        x = {**x, "rotation": rotation}
     raw=(json.dumps(x,sort_keys=True,separators=(",",":"),allow_nan=False)+"\n").encode()
     require(len(raw)<=LIMIT)
     path=feed/"report.json"

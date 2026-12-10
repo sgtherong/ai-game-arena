@@ -1,7 +1,9 @@
 /* Deterministic incident triage for validated operations-report schema 1. No I/O. */
 (function(root){
 'use strict';
-const POLICY=Object.freeze({reportTTL:300,infraTTL:300,backupTTL:900,mcpTTL:300,futureTolerance:30,resourceWarn:20,resourceHigh:10,loadWarn:1,loadHigh:2});
+const POLICY=Object.freeze({reportTTL:300,infraTTL:300,backupTTL:900,mcpTTL:300,futureTolerance:30,resourceWarn:20,resourceHigh:10,loadWarn:1,loadHigh:2,
+ diskWarn:70,diskHigh:85,diskReserveMiB:2048,scheduleHour:3.5,scheduleGraceMinutes:15});
+const dayMs=86400000,kstOffsetMs=9*3600000;
 const order=Object.freeze({critical:0,high:1,warning:2,unknown:3});
 function freshness(x,ttl,now){
  if(!x)return 'missing';
@@ -35,9 +37,11 @@ function assess(report,now=Date.now()){
    }
   }
   if(i.application===null)add('release_unknown','unknown','infrastructure',at);
-  for(const [id,pct] of [['ram_low',100*i.ram_available_mib/i.ram_total_mib],['disk_low',100*i.disk_free_mib/i.disk_total_mib]]){
-   if(pct<=POLICY.resourceWarn)add(id,pct<=POLICY.resourceHigh?'high':'warning','infrastructure',at,Math.round(pct*100)/100);
-  }
+  const ramFree=100*i.ram_available_mib/i.ram_total_mib;
+  if(ramFree<=POLICY.resourceWarn)add('ram_low',ramFree<=POLICY.resourceHigh?'high':'warning','infrastructure',at,Math.round(ramFree*100)/100);
+  const diskUsed=100*(i.disk_total_mib-i.disk_free_mib)/i.disk_total_mib;
+  if(diskUsed>=POLICY.diskWarn)add('disk_low',diskUsed>=POLICY.diskHigh?'high':'warning','infrastructure',at,Math.round(diskUsed*100)/100);
+  if(i.disk_free_mib<POLICY.diskReserveMiB)add('disk_reserve','high','infrastructure',at,i.disk_free_mib);
   const load=i.load_1m/i.cpu_count;
   if(load>=POLICY.loadWarn)add('load_high',load>=POLICY.loadHigh?'high':'warning','infrastructure',at,Math.round(load*100)/100);
  }
@@ -50,11 +54,24 @@ function assess(report,now=Date.now()){
   if(b.total_bytes===null)add('backup_size_unknown','unknown','backup',at);
   else if(b.count<5&&b.total_bytes+b.max_bytes/5>b.max_bytes)add('backup_bytes_limit','warning','backup',at,b.total_bytes);
   const s=b.schedule_receipt;
-  if(!s)add('schedule_unknown','unknown','backup',at);
-  else{
-   if(['failed','quota_blocked'].includes(s.status))add('schedule_failure','warning','backup',s.attempt_at,s.status);
-   else if(s.status==='running')add('schedule_running','unknown','backup',s.attempt_at);
-   if(now-Date.parse(s.attempt_at)>36*3600*1000)add('schedule_old','warning','backup',s.attempt_at);
+  const observed=Date.parse(at),attempted=s?Date.parse(s.attempt_at):null;
+  const dueDay=Math.floor((observed+kstOffsetMs-POLICY.scheduleHour*3600000-POLICY.scheduleGraceMinutes*60000)/dayMs);
+  if(attempted===null||Math.floor((attempted+kstOffsetMs)/dayMs)<dueDay){
+   add('schedule_missed','high','backup',at,new Date(dueDay*dayMs).toISOString().slice(0,10));
+  }
+  if(s){
+   if(['failed','quota_blocked'].includes(s.status))add('schedule_failure','high','backup',s.attempt_at,s.status);
+   else if(s.status==='running'){
+    const delayed=observed-attempted>=POLICY.scheduleGraceMinutes*60000;
+    add(delayed?'schedule_stalled':'schedule_running',delayed?'high':'unknown','backup',s.attempt_at);
+   }
+  }
+ }
+ const rotation=rf==='recent'&&freshness(report.rotation,POLICY.backupTTL,now)==='recent'?report.rotation:null;
+ if(rotation){
+  if(!rotation.next_backup_ready)add('rotation_not_ready','high','backup',rotation.captured_at);
+  if(rotation.daily<7||rotation.weekly<4||rotation.monthly<3){
+   add('rotation_coverage','warning','backup',rotation.captured_at,`${rotation.daily}/7 · ${rotation.weekly}/4 · ${rotation.monthly}/3`);
   }
  }
  if(m&&m.passed!==m.registered)add('mcp_failure','warning','mcp',m.captured_at,m.registered-m.passed);

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import contextlib,datetime as dt,json,os,pathlib,sys,tempfile,unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"infrastructure"))
@@ -112,5 +113,79 @@ class Archive(unittest.TestCase):
         vault=self.root/"backup-archive";(vault/".lock").unlink();vault.rmdir()
         self.assertFalse(a.plan(self.root)["archive_initialized"])
         self.assertFalse(vault.exists())
+
+    def test_rotation_calendar_overlap_and_worst_case(self):
+        anchor = dt.datetime(2027, 1, 31, 4, tzinfo=dt.timezone.utc)
+        dates = [anchor - dt.timedelta(days=i) for i in (0, 1, 2, 3, 4, 5, 6, 8, 15, 22, 32, 65)]
+        rows = [{"id": str(i), "created_at": s.stamp(date)} for i, date in enumerate(dates)]
+        keep, coverage = a.retention(rows, set(), anchor)
+        self.assertEqual(coverage, {"daily": 7, "weekly": 4, "monthly": 3})
+        self.assertEqual(len(keep), 12)
+
+        anchor = dt.datetime(2027, 2, 15, 4, tzinfo=dt.timezone.utc)
+        dates = ("2027-02-15", "2027-02-08", "2027-02-01", "2027-01-31", "2026-12-31", "2027-01-30")
+        rows = [{"id": day, "created_at": day + "T04:00:00Z"} for day in dates]
+        keep, coverage = a.retention(rows, set(), anchor)
+        self.assertEqual(coverage, {"daily": 1, "weekly": 4, "monthly": 3})
+        self.assertEqual(keep, set(dates[:-1]))
+
+    def test_rotation_evidence_and_private_output(self):
+        now = dt.datetime(2026, 12, 12, 4, tzinfo=dt.timezone.utc)
+        oldest = self.rows[0]
+        ref = {"id": oldest["backup"], "sha256": oldest["manifest_sha256"]}
+        a.archive(self.root, ref["id"], ref["sha256"])
+        before = (self.root / "backup-archive" / ref["id"] / "backup-manifest.json").read_bytes()
+        p = self.root / "backup-control" / "rotation-evidence.json"
+        restore = dict.fromkeys(("verified", "manifest_digest_match", "encrypted_package_sha256_match",
+                                 "isolated_copy_drill", "temporary_copy_removed"), True)
+        restore["source_host_required"] = False
+        proof = {**ref, "package_sha256": "f" * 64, "verified_at": s.stamp(now),
+                 "independent_device_verified": True, "restore": restore}
+        evidence = {"schema": 1, "important": [], "independent_restores": [proof]}
+        p.write_text(json.dumps(evidence)); p.chmod(0o600)
+
+        plan = a.rotation_plan(self.root, now=now)
+        self.assertEqual(plan["delete_review_count"], 0)
+        self.assertIsNone(plan["dashboard"]["independent_verified_at"])
+        plan = a.rotation_plan(self.root, p, now=now)
+        self.assertEqual(plan["delete_review_count"], 1)
+        self.assertEqual(plan["dashboard"]["independent_verified_at"], s.stamp(now))
+        self.assertFalse(plan["dashboard"]["physical_offsite_verified"])
+        self.assertNotIn(ref["id"], json.dumps(plan))
+        self.assertNotIn(ref["sha256"], json.dumps(plan))
+        self.assertEqual(a.rotation_plan(self.root, p, private=True, now=now)["delete_review"][0]["id"], ref["id"])
+
+        evidence["important"] = [ref]
+        p.write_text(json.dumps(evidence))
+        self.assertEqual(a.rotation_plan(self.root, p, now=now)["delete_review_count"], 0)
+        proof["sha256"] = "0" * 64
+        p.write_text(json.dumps(evidence))
+        with self.assertRaises(ValueError):
+            a.rotation_plan(self.root, p, now=now)
+        proof["sha256"] = ref["sha256"]
+        p.write_text(json.dumps(evidence))
+        self.assertEqual(a.rotation_plan(self.root, p, now=now)["delete_review_count"], 0)
+        self.assertEqual(before, (self.root / "backup-archive" / ref["id"] / "backup-manifest.json").read_bytes())
+
+    def test_rotation_capacity_lock_collision_and_retry(self):
+        b.create(self.root)
+        plan = a.rotation_plan(self.root, private=True)
+        self.assertEqual(plan["usable_slots_before_backup"], 9)
+        self.assertEqual(plan["policy_base_peak_sets"], 12)
+        self.assertTrue(plan["archive_move_available"])
+        self.assertFalse(plan["dashboard"]["next_backup_ready"])
+        counts = tuple(len(list((self.root / name).iterdir())) for name in ("backups", "backup-archive"))
+        for name in ("backup-control", "backups", "backup-archive"):
+            with b.locked(self.root / name / ".lock", True):
+                with self.assertRaises(BlockingIOError):
+                    a.rotation_plan(self.root)
+        space = SimpleNamespace(total=20 * 1024**3, free=2 * 1024**3)
+        with patch.object(a.shutil, "disk_usage", return_value=space):
+            low = a.rotation_plan(self.root)
+            self.assertTrue(low["disk_reserve_ok"])
+            self.assertEqual(low["disk_usage_level"], "high")
+            self.assertFalse(low["archive_move_available"])
+        self.assertTrue(a.rotation_plan(self.root)["archive_move_available"])
+        self.assertEqual(counts, tuple(len(list((self.root / name).iterdir())) for name in ("backups", "backup-archive")))
 if __name__=="__main__":
     os.umask(0o077);unittest.main(verbosity=2)

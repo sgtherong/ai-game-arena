@@ -26,7 +26,7 @@ function answer(topic,report,now=Date.now()){
   if(topic==='backup')return v.source==='backup';
   if(topic==='mcp')return v.source==='mcp';
   if(topic==='services')return ['legacy','preview'].includes(v.source)||['infrastructure_unavailable','release_unknown'].includes(v.id);
-  if(topic==='resources')return ['ram_low','disk_low','load_high','infrastructure_unavailable'].includes(v.id);
+  if(topic==='resources')return ['ram_low','disk_low','disk_reserve','load_high','infrastructure_unavailable'].includes(v.id);
   return true;
  });
  const facts={};

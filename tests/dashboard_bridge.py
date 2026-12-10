@@ -63,5 +63,23 @@ class Bridge(unittest.TestCase):
         self.assertNotEqual(p.returncode,0)
     def test_unapproved_shape(self):
         with self.assertRaises(ValueError):b.publish(self.feed,{**b.unavailable(),"secret":"bad"},0)
+
+    def test_rotation_snapshot_private_projection_and_expiry(self):
+        observed = b.stamp()
+        x = {"captured_at": observed, "archive_count": 2, "archive_bytes": 100,
+             "daily": 5, "weekly": 2, "monthly": 1, "next_backup_ready": False,
+             "independent_verified_at": observed, "physical_offsite_verified": False}
+        path = self.feed / ".backup-rotation.json"
+        path.write_text(json.dumps(x)); path.chmod(0o600)
+        self.run_cycle(self.read)
+        self.assertEqual(self.report()["rotation"], x)
+        for invalid in ({**x, "secret": "private"}, {**x, "archive_count": True},
+                        {**x, "physical_offsite_verified": True}, {**x, "captured_at": "2020-01-01T00:00:00Z"}):
+            path.write_text(json.dumps(invalid))
+            b.publish(self.feed, b.unavailable(), 0)
+            self.assertNotIn("rotation", self.report())
+        path.write_text(json.dumps(x)); path.chmod(0o644)
+        b.publish(self.feed, b.unavailable(), 0)
+        self.assertNotIn("rotation", self.report())
 if __name__=="__main__":
     os.umask(0o077);unittest.main(verbosity=2)

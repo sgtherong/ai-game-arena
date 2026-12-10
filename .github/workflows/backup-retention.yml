@@ -21,3 +21,18 @@ jobs:
           python3 -I -B tests/backup_schedule.py
           python3 -I -B tests/operations_publish.py
           systemd-analyze calendar '*-*-* 03:30:00 Asia/Seoul'
+  dashboard-regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node tests/operations-incident.mjs
+      - run: sudo python3 -I -B tests/dashboard_bridge.py
+      - run: npm install --no-save --no-package-lock playwright@1.51.1
+      - run: npx playwright install --with-deps chromium
+      - run: node tests/operations-center.mjs

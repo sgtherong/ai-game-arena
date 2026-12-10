@@ -21,6 +21,15 @@ try{
   const sample={...empty,captured_at:ts,mcp:{...empty.mcp,captured_at:ts},infrastructure:{captured_at:ts,health:'healthy',application:'1.2.4',cpu_count:2,load_1m:.1,ram_total_mib:4096,ram_available_mib:3300,disk_total_mib:30000,disk_free_mib:20000,services:[svc('legacy'),svc('preview')]},backup:{captured_at:ts,count:4,max_sets:5,total_bytes:400,max_bytes:503316480,failed:0,schedule_receipt:{status:'verified',attempt_at:ts},timer_active:null,offsite_verified:false,production_db_included:false}};
   await upload(sample);await p.locator('#status').filter({hasText:'출처 미인증'}).waitFor();
   assert.match(await p.locator('#metrics').textContent(),/4 \/ 5/);assert.match(await p.locator('#alerts').textContent(),/슬롯 1개/);
+  const rotation={captured_at:ts,archive_count:2,archive_bytes:200,daily:5,weekly:2,monthly:1,next_backup_ready:false,independent_verified_at:ts,physical_offsite_verified:false};
+  await upload({...sample,rotation});
+  await p.locator('#backup').filter({hasText:'일간·주간·월간 보존'}).waitFor();
+  assert.match(await p.locator('#backup').textContent(),/5\/7 · 2\/4 · 1\/3/);
+  assert.match(await p.locator('#backup').textContent(),/물리적 원격지 보관 미검증/);
+  assert.match(await p.locator('#alerts').textContent(),/용량 또는 잠금 상태 점검 필요/);
+  await upload({...sample,rotation:{...rotation,archive_count:6}});
+  await p.locator('#status').filter({hasText:'잘못된 운영 요약'}).waitFor();
+  await upload(sample);await p.locator('#status').filter({hasText:'출처 미인증'}).waitFor();
   await p.locator('#assistantQuestion').fill('백업 상태는?');await p.locator('#assistantAsk').click();
   assert.match(await p.locator('#assistantAnswer').textContent(),/남은 슬롯: 1/);
   await p.locator('#assistantQuestion').fill('restart server DO-NOT-ECHO');await p.locator('#assistantAsk').click();
