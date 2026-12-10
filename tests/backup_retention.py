@@ -48,6 +48,29 @@ class Retention(Fixture):
         with b.locked(control/".lock",True):
             with self.assertRaises(OSError):r.run(self.root)
         self.assertFalse((self.root/"backup-archive").exists())
+    def test_existing_archive_lock_and_backup(self):
+        import backup_archive as a
+        self.populate()
+        a.initialize(self.root)
+        old=r.run(self.root)["move"][0]
+        a.archive(self.root,old["id"],old["sha256"])
+        vault=self.root/"backup-archive"
+        p=r.run(self.root)
+        self.assertEqual(len(p["archive"]),1)
+        self.assertEqual(len(p["move"]),1)
+        with b.locked(vault/".lock",True):
+            with self.assertRaises(OSError):r.run(self.root)
+        x=r.run(self.root,p["approval_sha256"])
+        self.assertEqual(len(x["active"]),3)
+        self.assertEqual(len(x["archive"]),2)
+        self.assertTrue((vault/".lock").is_file())
+        self.assertTrue(b.verify_set(vault/old["id"],old["sha256"])["verified"])
+    def test_archive_lock_unsafe(self):
+        import backup_archive as a
+        self.populate();a.initialize(self.root)
+        lock=self.root/"backup-archive/.lock"
+        lock.write_text("unexpected")
+        with self.assertRaises(ValueError):r.run(self.root)
     def test_low_space(self):
         self.populate()
         with patch.object(r.shutil,"disk_usage",return_value=type("Space",(),{"free":0})()):
