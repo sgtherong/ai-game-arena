@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Operator-approved local archival, not deletion or independent backup."""
-import argparse, json, os, pathlib, shutil, sys
+import argparse, contextlib, json, os, pathlib, shutil, sys
 HERE=pathlib.Path(__file__).resolve().parent
 INSTALLED=pathlib.Path("/var/lib/ai-gamenovent/source-v123-scheduler/infrastructure")
 sys.path.insert(0,str(HERE if (HERE/"backup_recovery.py").is_file() else INSTALLED))
@@ -16,7 +16,10 @@ def rows(path,active=False):
     b.directory(path,True)
     out=[]
     for p in sorted(path.iterdir()):
-        if active and p.name==".lock":
+        if p.name==".lock":
+            st=b.snapshot.secure_stat(p,os.geteuid())
+            if st.st_mode & 0o077 or st.st_size!=0:
+                raise ValueError("Unsafe backup lock")
             continue
         if not b.NAME.fullmatch(p.name):
             raise ValueError("Unexpected backup entry")
@@ -62,7 +65,10 @@ def run(root,approval=None):
     store=root/"backups";archive=root/"backup-archive";control=root/"backup-control"
     b.directory(store,True);b.directory(control,True)
     # Same lock order as scheduled creation. No scheduler or service changes.
-    with b.locked(control/".lock",True),b.locked(store/".lock",True):
+    with b.locked(control/".lock",True),b.locked(store/".lock",True),contextlib.ExitStack() as locks:
+        if archive.exists() or archive.is_symlink():
+            b.directory(archive,True)
+            locks.enter_context(b.locked(archive/".lock",True))
         p=plan_locked(root)
         if approval is None:
             return {"outcome":"plan",**p}
@@ -72,6 +78,8 @@ def run(root,approval=None):
             return {"outcome":"no_change",**p}
         if not archive.exists():
             archive.mkdir(mode=0o700);b.sync_dir(root)
+            locks.enter_context(b.locked(archive/".lock",True,True))
+            b.sync_dir(archive)
         b.directory(archive,True)
         if archive.stat().st_dev!=store.stat().st_dev:
             raise ValueError("Same filesystem required")
