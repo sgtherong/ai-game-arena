@@ -23,7 +23,11 @@ function valid(x){
  }
  if(b!==null&&(!keys(b,'captured_at count max_sets total_bytes max_bytes failed schedule_receipt timer_active offsite_verified production_db_included')||!stamp(b.captured_at,x.captured_at)||!int(b.count,0,5)||b.max_sets!==5||b.max_bytes!==503316480||!(b.total_bytes===null||int(b.total_bytes,0,b.count*100663296))||!int(b.failed,0,b.count)||b.timer_active!==null||b.offsite_verified!==false||b.production_db_included!==false||!(b.schedule_receipt===null||keys(b.schedule_receipt,'status attempt_at')&&['running','verified','quota_blocked','failed'].includes(b.schedule_receipt.status)&&stamp(b.schedule_receipt.attempt_at,x.captured_at))))return false;
  if(m!==null&&(!keys(m,'captured_at registered passed remote_enabled paid_api_used')||!stamp(m.captured_at,x.captured_at)||m.registered!==6||!int(m.passed,0,6)||m.remote_enabled!==false||m.paid_api_used!==false))return false;
- if(optional&&(!keys(r,'captured_at archive_count archive_bytes daily weekly monthly next_backup_ready independent_verified_at physical_offsite_verified')||!stamp(r.captured_at,x.captured_at)||!int(r.archive_count,0,5)||!int(r.archive_bytes,0,r.archive_count*100663296)||!int(r.daily,0,7)||!int(r.weekly,0,4)||!int(r.monthly,0,3)||typeof r.next_backup_ready!=='boolean'||!((r.independent_verified_at===null)||(utc(r.independent_verified_at)&&r.independent_verified_at<=r.captured_at))||r.physical_offsite_verified!==false))return false;
+ if(optional){
+  const explicit=Object.hasOwn(r??{},'archive_max');
+  const fields='captured_at archive_count archive_bytes daily weekly monthly next_backup_ready independent_verified_at physical_offsite_verified';
+  if(!keys(r,fields+(explicit?' archive_max':''))||(explicit&&![5,10].includes(r.archive_max))||!stamp(r.captured_at,x.captured_at)||!int(r.archive_count,0,explicit?10:5)||!int(r.archive_bytes,0,r.archive_count*100663296)||!int(r.daily,0,7)||!int(r.weekly,0,4)||!int(r.monthly,0,3)||typeof r.next_backup_ready!=='boolean'||!((r.independent_verified_at===null)||(utc(r.independent_verified_at)&&r.independent_verified_at<=r.captured_at))||r.physical_offsite_verified!==false)return false;
+ }
  return true;
 }
 function node(tag,value,cls){const n=document.createElement(tag);if(value!==undefined)n.textContent=String(value);if(cls)n.className=cls;return n}
@@ -159,7 +163,8 @@ function render(){
   backupItems.push(node('p',T('03:30 KST 예약 백업','03:30 KST scheduled backup')+' · '+(s?labels[s.status]+' · '+s.attempt_at:T('영수증 없음','Receipt unavailable'))));
  }
  if(r){
-  backupItems.push(bar(T('보관 슬롯','Archive slots'),r.archive_count,5,r.archive_count===5?'bad':r.archive_count>=4?'warn':'',r.archive_count+' / 5 · '+(r.archive_bytes/1048576).toFixed(2)+' MiB'),
+  const archiveMax=r.archive_max??5;
+  backupItems.push(bar(T('보관 슬롯','Archive slots'),r.archive_count,archiveMax,r.archive_count>=archiveMax?'bad':r.archive_count>=archiveMax-1?'warn':'',r.archive_count+' / '+archiveMax+' · '+(r.archive_bytes/1048576).toFixed(2)+' MiB'),
    node('p',T('일간·주간·월간 보존','Daily, weekly and monthly retention')+` · ${r.daily}/7 · ${r.weekly}/4 · ${r.monthly}/3`));
  }
  if(b||r)backupItems.push(node('p',T('독립 장치 복원','Independent device restore')+' · '+(r?.independent_verified_at??T('미확인','Unverified'))),

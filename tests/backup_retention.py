@@ -43,10 +43,20 @@ class Retention(Fixture):
         with self.assertRaises(ValueError):r.run(self.root,p["approval_sha256"])
     def test_archive_limit_and_lock(self):
         control=self.populate()
-        with patch.object(r,"ARCHIVE_MAX_SETS",1):
-            with self.assertRaises(ValueError):r.run(self.root)
+        with patch.object(r,"DEFAULT_ARCHIVE_LIMIT",1), patch.object(r,"ARCHIVE_MAX_SETS",1):
+            with self.assertRaises(ValueError):r.run(self.root,archive_limit=1)
         with b.locked(control/".lock",True):
             with self.assertRaises(OSError):r.run(self.root)
+        self.assertFalse((self.root/"backup-archive").exists())
+
+    def test_approval_binds_archive_limit(self):
+        self.populate()
+        default=r.run(self.root)
+        expanded=r.run(self.root,archive_limit=10)
+        self.assertEqual(default["move"],expanded["move"])
+        self.assertNotEqual(default["approval_sha256"],expanded["approval_sha256"])
+        with self.assertRaises(ValueError):
+            r.run(self.root,expanded["approval_sha256"])
         self.assertFalse((self.root/"backup-archive").exists())
     def test_existing_archive_lock_and_backup(self):
         import backup_archive as a

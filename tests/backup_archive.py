@@ -32,13 +32,15 @@ class Archive(unittest.TestCase):
         self.rows=[]
         # Deterministic distinct dates, using real backup engine and verified files.
         for day in range(1,5):
-            t=dt.datetime(2026,12,day,0,0,tzinfo=dt.timezone.utc)
-            class Clock(dt.datetime):
-                @classmethod
-                def now(cls,tz=None):return t
-            with patch.object(b.datetime,"datetime",Clock):x=b.create(self.root)
-            self.rows.append(x)
+            self.rows.append(self.create_at(12,day))
         a.initialize(self.root)
+    def create_at(self,month,day):
+        t=dt.datetime(2026,month,day,0,0,tzinfo=dt.timezone.utc)
+        class Clock(dt.datetime):
+            @classmethod
+            def now(cls,tz=None):return t
+        with patch.object(b.datetime,"datetime",Clock):
+            return b.create(self.root)
     def tearDown(self):self.tmp.cleanup()
     def test_plan_private_and_move(self):
         x=a.plan(self.root)
@@ -106,9 +108,29 @@ class Archive(unittest.TestCase):
         with self.assertRaises(ValueError):a.plan(self.root)
         self.assertTrue(p.exists())
     def test_archive_quota(self):
-        with patch.object(a,"MAX_ARCHIVES",0):
-            self.assertEqual(a.plan(self.root)["eligible_count"],0)
-            with self.assertRaises(ValueError):a.archive(self.root,self.rows[0]["backup"],self.rows[0]["manifest_sha256"])
+        manifests=[]
+        for day in range(1,11):
+            candidate=self.create_at(11,day)
+            name,sha=candidate["backup"],candidate["manifest_sha256"]
+            if day == 6:
+                self.assertEqual(a.plan(self.root)["eligible_count"],0)
+                with self.assertRaises(ValueError):
+                    a.archive(self.root,name,sha)
+                self.assertEqual(a.rotation_plan(self.root,archive_limit=10)["usable_slots_before_backup"],14)
+                self.assertEqual(a.rotation_plan(self.root,archive_limit=10)["archive_max_bytes"],960*1024**2)
+            a.archive(self.root,name,sha,archive_limit=5 if day<=5 else 10)
+            manifests.append((name,sha))
+        new=self.create_at(11,11)
+        with self.assertRaises(ValueError):
+            a.archive(self.root,new["backup"],new["manifest_sha256"],archive_limit=10)
+        rolled_back=a.plan(self.root)
+        self.assertEqual((rolled_back["archive_count"],rolled_back["archive_max"],rolled_back["eligible_count"]),(10,5,0))
+        self.assertEqual(rolled_back["active_max"],5)
+        # Source readers remain usable when writers return to the five-slot policy.
+        import backup_external as external
+        for name,sha in manifests:
+            with external.verified_source(self.root,name,sha,"archive") as source:
+                self.assertTrue(b.verify_set(source,sha)["verified"])
     def test_archive_absent_plan(self):
         vault=self.root/"backup-archive";(vault/".lock").unlink();vault.rmdir()
         self.assertFalse(a.plan(self.root)["archive_initialized"])

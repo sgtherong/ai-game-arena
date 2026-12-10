@@ -5,7 +5,8 @@ sys.path.insert(0,str(pathlib.Path(__file__).resolve().parent))
 import backup_recovery as b
 import backup_schedule as schedule
 
-MAX_ARCHIVES=5
+DEFAULT_ARCHIVES=5
+MAX_ARCHIVES=10
 MAX_ARCHIVE_BYTES=MAX_ARCHIVES*b.MAX_SET
 MIN_ACTIVE=2
 DAILY, WEEKLY, MONTHLY = 7, 4, 3
@@ -50,20 +51,25 @@ def protected(rows,receipt):
         for k in ("backup","last_success"):
             if receipt[k]:ids.add(receipt[k]["id"])
     return ids
-def capacity(rows,archives,receipt,free):
+def check_archive_limit(limit):
+    require(type(limit) is int and limit in (DEFAULT_ARCHIVES,MAX_ARCHIVES))
+
+def capacity(rows,archives,receipt,free,archive_limit=DEFAULT_ARCHIVES):
+    check_archive_limit(archive_limit)
     keep=protected(rows,receipt)
     used=sum(v["bytes"] for v in archives)
-    eligible=[v for v in rows if v["id"] not in keep and len(archives)<MAX_ARCHIVES and used+v["bytes"]<=MAX_ARCHIVE_BYTES]
+    max_bytes=archive_limit*b.MAX_SET
+    eligible=[v for v in rows if v["id"] not in keep and len(archives)<archive_limit and used+v["bytes"]<=max_bytes]
     if receipt and receipt["status"]=="running":eligible=[]
     return {"active_count":len(rows),"active_max":b.MAX_SETS,"remaining_slots":b.MAX_SETS-len(rows),
-            "archive_count":len(archives),"archive_max":MAX_ARCHIVES,"archive_bytes":used,
-            "archive_max_bytes":MAX_ARCHIVE_BYTES,"protected_active":sum(v["id"] in keep for v in rows),
+            "archive_count":len(archives),"archive_max":archive_limit,"archive_bytes":used,
+            "archive_max_bytes":max_bytes,"protected_active":sum(v["id"] in keep for v in rows),
             "eligible_count":len(eligible),"disk_reserve_ok":free>=2*1024**3+b.MAX_SET,
             "archive_initialized":False,"offsite_verified":False,"automatic_deletion":False,
             "production_db_included":False,"local_consistency_only":True},eligible
-def plan(root,private=False):
+def plan(root,private=False,archive_limit=DEFAULT_ARCHIVES):
     with inventory(root) as (active,vault,receipt,rows,archives):
-        result,eligible=capacity(rows,archives,receipt,shutil.disk_usage(root).free)
+        result,eligible=capacity(rows,archives,receipt,shutil.disk_usage(root).free,archive_limit)
         result["archive_initialized"]=vault.is_dir()
         if private:result["candidates"]=eligible
         return result
@@ -133,7 +139,7 @@ def rotation_evidence(path, rows, now):
         restored[entry["id"]] = entry["verified_at"]
     return important, restored
 
-def rotation_plan(root, evidence=None, private=False, now=None):
+def rotation_plan(root, evidence=None, private=False, now=None, archive_limit=DEFAULT_ARCHIVES):
     with inventory(root) as (active, vault, receipt, rows, archives):
         now = schedule.now_utc() if now is None else now
         require(now.utcoffset() is not None)
@@ -149,7 +155,7 @@ def rotation_plan(root, evidence=None, private=False, now=None):
         important, restored = rotation_evidence(evidence, by_id, now)
         kept, coverage = retention(ordered, protected(rows, receipt) | important, now)
         space = shutil.disk_usage(active)
-        state, eligible = capacity(rows, archives, receipt, space.free)
+        state, eligible = capacity(rows, archives, receipt, space.free, archive_limit)
         active_bytes = sum(r["bytes"] for r in rows)
         require(active_bytes <= b.MAX_TOTAL and state["archive_bytes"] <= MAX_ARCHIVE_BYTES)
         initialized = vault.is_dir()
@@ -161,14 +167,14 @@ def rotation_plan(root, evidence=None, private=False, now=None):
         if next_ready or not initialized or not state["disk_reserve_ok"]:
             move = None
         review = [r for r in archives if not running and r["id"] not in kept and r["id"] in restored]
-        dashboard = {"captured_at": schedule.stamp(now), "archive_count": len(archives),
+        dashboard = {"captured_at": schedule.stamp(now), "archive_count": len(archives), "archive_max": archive_limit,
                      "archive_bytes": state["archive_bytes"], **coverage, "next_backup_ready": next_ready,
                      "independent_verified_at": max(restored.values(), default=None), "physical_offsite_verified": False}
         result = {"dashboard": dashboard, "active_count": len(rows), "active_bytes": active_bytes,
-                  "active_max": b.MAX_SETS, "archive_max": MAX_ARCHIVES,
-                  "active_max_bytes": b.MAX_TOTAL, "archive_max_bytes": MAX_ARCHIVE_BYTES,
+                  "active_max": b.MAX_SETS, "archive_max": archive_limit,
+                  "active_max_bytes": b.MAX_TOTAL, "archive_max_bytes": state["archive_max_bytes"],
                   "policy_base_peak_sets": DAILY + WEEKLY - 1 + MONTHLY - 1,
-                  "usable_slots_before_backup": b.MAX_SETS + MAX_ARCHIVES - 1,
+                  "usable_slots_before_backup": b.MAX_SETS + archive_limit - 1,
                   "kept_count": len(kept), "important_count": len(important),
                   "archive_move_available": move is not None, "delete_review_count": len(review),
                   "disk_free_bytes": space.free, "disk_reserve_ok": space.free >= RESERVE,
@@ -187,10 +193,10 @@ def initialize(root):
     b.directory(vault,True)
     with b.locked(vault/".lock",True,True):
         enumerate_sets(vault,MAX_ARCHIVES)
-def archive(root,name,expected):
+def archive(root,name,expected,archive_limit=DEFAULT_ARCHIVES):
     require(b.NAME.fullmatch(name) is not None and b.HEX.fullmatch(expected) is not None)
     with inventory(root,True) as (active,vault,receipt,rows,archives):
-        state,eligible=capacity(rows,archives,receipt,shutil.disk_usage(root).free)
+        state,eligible=capacity(rows,archives,receipt,shutil.disk_usage(root).free,archive_limit)
         require(state["disk_reserve_ok"])
         selected=next((v for v in eligible if v["id"]==name),None)
         require(selected is not None and selected["sha256"]==expected)
@@ -211,8 +217,8 @@ def main():
     os.umask(0o077)
     p=argparse.ArgumentParser(description=__doc__)
     subs=p.add_subparsers(dest="command",required=True)
-    subs.add_parser("plan")
-    subs.add_parser("private-candidates")
+    summary=subs.add_parser("plan")
+    candidates=subs.add_parser("private-candidates")
     subs.add_parser("initialize")
     rotation = subs.add_parser("rotation-plan", help="Read-only calendar retention and deletion review")
     rotation.add_argument("--evidence", type=pathlib.Path)
@@ -222,18 +228,20 @@ def main():
     a=subs.add_parser("archive")
     a.add_argument("--backup",required=True);a.add_argument("--manifest-sha256",required=True)
     a.add_argument("--confirm-local-archive",action="store_true",required=True)
+    for parser in (summary,candidates,rotation,a):
+        parser.add_argument("--archive-limit",type=int,choices=(DEFAULT_ARCHIVES,MAX_ARCHIVES),default=DEFAULT_ARCHIVES)
     args=p.parse_args()
     if os.geteuid()!=0:p.error("Authorized root operator required")
     try:
         if args.command=="initialize":
             initialize(b.ROOT);x={"archive_initialized":True}
         elif args.command=="archive":
-            x=archive(b.ROOT,args.backup,args.manifest_sha256)
+            x=archive(b.ROOT,args.backup,args.manifest_sha256,args.archive_limit)
         elif args.command == "rotation-plan":
-            x = rotation_plan(b.ROOT, args.evidence, args.private)
+            x = rotation_plan(b.ROOT, args.evidence, args.private, archive_limit=args.archive_limit)
             if args.dashboard_summary:
                 x = x["dashboard"]
-        else:x=plan(b.ROOT,args.command=="private-candidates")
+        else:x=plan(b.ROOT,args.command=="private-candidates",args.archive_limit)
         print(json.dumps(x,sort_keys=True,indent=2));return 0
     except (OSError,ValueError,TypeError,KeyError,AttributeError,b.sqlite3.Error):
         print("Archive operation blocked or incomplete; inspect private inventory before retry",file=sys.stderr);return 2

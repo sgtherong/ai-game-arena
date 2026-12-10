@@ -73,8 +73,15 @@ class Bridge(unittest.TestCase):
         path.write_text(json.dumps(x)); path.chmod(0o600)
         self.run_cycle(self.read)
         self.assertEqual(self.report()["rotation"], x)
+        for limit in (5,10):
+            extended={**x,"archive_count":10,"archive_max":limit,"archive_bytes":960*1024**2}
+            path.write_text(json.dumps(extended))
+            b.publish(self.feed,b.unavailable(),0)
+            self.assertEqual(self.report()["rotation"],extended)
         for invalid in ({**x, "secret": "private"}, {**x, "archive_count": True},
-                        {**x, "physical_offsite_verified": True}, {**x, "captured_at": "2020-01-01T00:00:00Z"}):
+                        {**x, "physical_offsite_verified": True}, {**x, "captured_at": "2020-01-01T00:00:00Z"},
+                        {**x,"archive_count":6},{**x,"archive_max":10,"archive_count":11},
+                        {**x,"archive_max":10,"archive_count":10,"archive_bytes":960*1024**2+1}):
             path.write_text(json.dumps(invalid))
             b.publish(self.feed, b.unavailable(), 0)
             self.assertNotIn("rotation", self.report())

@@ -58,10 +58,15 @@ def rotation_snapshot(feed, now):
             raw = f.read(2049)
         require(len(raw) <= 2048)
         x = json.loads(raw)
-        require(keys(x, "captured_at archive_count archive_bytes daily weekly monthly next_backup_ready "
-                        "independent_verified_at physical_offsite_verified"))
+        fields = ("captured_at archive_count archive_bytes daily weekly monthly next_backup_ready "
+                  "independent_verified_at physical_offsite_verified")
+        explicit = isinstance(x,dict) and "archive_max" in x
+        require(keys(x, fields + (" archive_max" if explicit else "")))
+        archive_limit = x.get("archive_max", 5)
+        require(type(archive_limit) is int and archive_limit in (5,10))
         require(type(x["next_backup_ready"]) is bool and x["physical_offsite_verified"] is False)
-        for field, limit in (("archive_count", 5), ("archive_bytes", 480 * 1024**2),
+        readable = 10 if explicit else 5
+        for field, limit in (("archive_count", readable), ("archive_bytes", readable * 96 * 1024**2),
                              ("daily", 7), ("weekly", 4), ("monthly", 3)):
             require(type(x[field]) is int and 0 <= x[field] <= limit)
         require(x["archive_bytes"] <= x["archive_count"] * 96 * 1024**2)

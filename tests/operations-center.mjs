@@ -27,6 +27,11 @@ try{
   assert.match(await p.locator('#backup').textContent(),/5\/7 · 2\/4 · 1\/3/);
   assert.match(await p.locator('#backup').textContent(),/물리적 원격지 보관 미검증/);
   assert.match(await p.locator('#alerts').textContent(),/용량 또는 잠금 상태 점검 필요/);
+  await upload({...sample,rotation:{...rotation,archive_count:10,archive_max:10,archive_bytes:960*1024**2}});
+  await p.locator('#backup').filter({hasText:'10 / 10 · 960.00 MiB'}).waitFor();
+  assert.match(await p.locator('#metrics').textContent(),/4 \/ 5/);
+  await upload({...sample,rotation:{...rotation,archive_count:6,archive_max:5}});
+  await p.locator('#backup').filter({hasText:'6 / 5'}).waitFor();
   await upload({...sample,rotation:{...rotation,archive_count:6}});
   await p.locator('#status').filter({hasText:'잘못된 운영 요약'}).waitFor();
   await upload(sample);await p.locator('#status').filter({hasText:'출처 미인증'}).waitFor();

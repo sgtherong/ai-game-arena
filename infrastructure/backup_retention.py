@@ -6,10 +6,11 @@ INSTALLED=pathlib.Path("/var/lib/ai-gamenovent/source-v123-scheduler/infrastruct
 sys.path.insert(0,str(HERE if (HERE/"backup_recovery.py").is_file() else INSTALLED))
 import backup_recovery as b
 import backup_schedule as s
+import backup_archive as a
 
 KEEP=3
-ARCHIVE_MAX_SETS=5
-ARCHIVE_MAX_BYTES=480*1024*1024
+ARCHIVE_MAX_SETS=a.MAX_ARCHIVES
+DEFAULT_ARCHIVE_LIMIT=getattr(a,"DEFAULT_ARCHIVES",ARCHIVE_MAX_SETS)
 ERRORS=(OSError,ValueError,TypeError,KeyError,AttributeError,b.sqlite3.Error)
 
 def rows(path,active=False):
@@ -31,7 +32,9 @@ def rows(path,active=False):
         out.append({"id":p.name,"sha256":sha,"bytes":r["bytes"]})
     return out
 
-def plan_locked(root):
+def plan_locked(root,archive_limit=DEFAULT_ARCHIVE_LIMIT):
+    if type(archive_limit) is not int or archive_limit not in (DEFAULT_ARCHIVE_LIMIT,ARCHIVE_MAX_SETS):
+        raise ValueError("Unsupported archive limit")
     store=root/"backups";archive=root/"backup-archive";control=root/"backup-control"
     active=rows(store,True)
     saved=rows(archive) if archive.exists() or archive.is_symlink() else []
@@ -49,18 +52,18 @@ def plan_locked(root):
             raise ValueError("Protected receipt missing or mismatched")
     protected={r["id"] for r in active[-KEEP:]}|{r["id"] for r in refs}
     moves=[r for r in active if r["id"] not in protected]
-    if len(saved)+len(moves)>ARCHIVE_MAX_SETS or sum(r["bytes"] for r in saved+moves)>ARCHIVE_MAX_BYTES:
+    if len(saved)+len(moves)>archive_limit or sum(r["bytes"] for r in saved+moves)>archive_limit*b.MAX_SET:
         raise ValueError("Archive capacity reached; independent backup required")
     free=shutil.disk_usage(store).free
     if free<2*1024**3+2*b.MAX_SET:
         raise ValueError("Insufficient backup and drill reserve")
     payload={"active":active,"archive":saved,"protected":sorted(protected),"move":moves,
-             "active_after":len(active)-len(moves),"archive_after":len(saved)+len(moves),
+             "active_after":len(active)-len(moves),"archive_after":len(saved)+len(moves),"archive_limit":archive_limit,
              "external_anchor_verified":False,"production_db_included":False}
     payload["approval_sha256"]=b.digest(b.canonical(payload))
     return payload
 
-def run(root,approval=None):
+def run(root,approval=None,archive_limit=DEFAULT_ARCHIVE_LIMIT):
     b.directory(root,True)
     store=root/"backups";archive=root/"backup-archive";control=root/"backup-control"
     b.directory(store,True);b.directory(control,True)
@@ -69,7 +72,7 @@ def run(root,approval=None):
         if archive.exists() or archive.is_symlink():
             b.directory(archive,True)
             locks.enter_context(b.locked(archive/".lock",True))
-        p=plan_locked(root)
+        p=plan_locked(root,archive_limit)
         if approval is None:
             return {"outcome":"plan",**p}
         if not b.HEX.fullmatch(approval) or approval!=p["approval_sha256"]:
@@ -93,15 +96,16 @@ def run(root,approval=None):
             b.sync_dir(archive);b.sync_dir(store)
             b.verify_set(dst,r["sha256"])
             moved.append(r["id"])
-        return {"outcome":"archived","moved":moved,**plan_locked(root)}
+        return {"outcome":"archived","moved":moved,**plan_locked(root,archive_limit)}
 
 def main():
     os.umask(0o077)
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--apply",metavar="APPROVAL_SHA256")
+    p.add_argument("--archive-limit",type=int,choices=sorted({DEFAULT_ARCHIVE_LIMIT,ARCHIVE_MAX_SETS}),default=DEFAULT_ARCHIVE_LIMIT)
     a=p.parse_args()
     try:
-        print(json.dumps(run(b.ROOT,a.apply),indent=2,sort_keys=True))
+        print(json.dumps(run(b.ROOT,a.apply,a.archive_limit),indent=2,sort_keys=True))
         return 0
     except ERRORS:
         print("Retention blocked; inspect private inventory; no backup deletion performed",file=sys.stderr)
