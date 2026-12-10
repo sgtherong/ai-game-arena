@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Disposable TLS origin, verified chain/hostname and browser access. CI only."""
 import base64,contextlib,http.client,importlib.util,json,os,pathlib,secrets,socket,ssl,subprocess,sys,tempfile,time
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 ROOT=pathlib.Path(__file__).resolve().parents[2]
 spec=importlib.util.spec_from_file_location("auth_lab",pathlib.Path(__file__).with_name("run-lab.py"))
 auth=importlib.util.module_from_spec(spec);spec.loader.exec_module(auth)
@@ -79,6 +81,80 @@ def browser(d,port,password,dashboard=False):
     subprocess.run(["node",str(ROOT/("tests/secure-dashboard.mjs" if dashboard else "tests/secure-browser.mjs"))],
         input=json.dumps({"port":port,"password":password}),text=True,env=env,check=True,timeout=100)
 
+def dashboard_handoff(name, port, ctx, credential, config, web, feed):
+    baseline = config.read_bytes()
+    ui = feed/"ui"
+    ui.mkdir(mode=0o755)
+    ui.chmod(0o755)
+    assets = ("operations.js", "operations-assistant.js", "operations-incident.js", "operations-playbooks.js")
+    shared = {asset: (web/"infra"/asset).read_bytes() for asset in assets}
+    candidate = {asset: content + b"\n// disposable admin-only cutover\n" for asset, content in shared.items()}
+    for asset, content in candidate.items():
+        (ui/asset).write_bytes(content)
+        (ui/asset).chmod(0o444)
+    aliases = "".join(f"        location = /infra/{asset} {{\n"
+                      f"            alias /run/agn-report/ui/{asset};\n"
+                      "            limit_except GET HEAD { deny all; }\n        }\n" for asset in assets).encode()
+    marker = b"        location / {"
+    assert baseline.count(marker)==1
+    updated = baseline.replace(marker, aliases+marker)
+
+    def switch(content):
+        # The mounted configuration retains its inode. Workers keep the parsed
+        # configuration until the replacement validates and the master reloads.
+        with config.open("r+b") as out:
+            out.write(content);out.truncate();out.flush();os.fsync(out.fileno())
+        auth.docker("exec",name,"nginx","-t",capture_output=True)
+        auth.docker("exec",name,"nginx","-s","reload",capture_output=True)
+
+    def wait_for(content):
+        for _ in range(40):
+            if get(port,ctx,"/infra/operations.js",credential)[2]==content:return
+            time.sleep(.1)
+        raise AssertionError("Admin-only switch did not take effect")
+
+    def identity():
+        return auth.docker("inspect","--format","{{.Id}} {{.State.Pid}} {{.RestartCount}}",name,
+                           capture_output=True,text=True).stdout
+
+    stopped = Event()
+    started = Event()
+    def observe():
+        count = 0
+        while not stopped.is_set():
+            assert get(port,ctx,"/healthz")[0]==200
+            assert get(port,ctx,"/private/operations-report.json",credential)[0]==200
+            assert get(port,ctx,"/infra/operations-auto.html")[0]==401
+            count+=1
+            started.set()
+            stopped.wait(.05)
+        return count
+
+    original=identity()
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        probes=worker.submit(observe)
+        try:
+            assert started.wait(10)
+            try:
+                switch(updated)
+                wait_for(candidate["operations.js"])
+                assert identity()==original
+                for asset in assets:
+                    route="/infra/"+asset
+                    assert get(port,ctx,route,credential)[2]==candidate[asset]
+                    assert get(port,ctx,route)[0]==401
+                    assert get(port,ctx,route,credential,"POST")[0] in (403,405)
+                    assert get(port,ctx,"/private/ui/"+asset,credential)[0]==404
+                    assert (web/"infra"/asset).read_bytes()==shared[asset]
+            finally:
+                switch(baseline)
+            wait_for(shared["operations.js"])
+            assert identity()==original and config.read_bytes()==baseline
+        finally:
+            stopped.set()
+        assert probes.result()>=2
+    print("PASS: admin-only asset handoff and rollback with same master PID and continuous HTTPS",flush=True)
+
 def main():
     assert os.environ.get("GITHUB_ACTIONS")=="true","Disposable CI runner only"
     dashboard=sys.argv[1:]==["--dashboard"]
@@ -110,12 +186,15 @@ def main():
             operations_publish.publish(feed,d/"infrastructure",d/"backup")
             # CI-only mount projection: real publication/reader ACLs are not installed.
             (feed/"report.json").chmod(0o444);feed.chmod(0o755)
+        source = ROOT/("security/admin-access/nginx-dashboard.conf" if dashboard else "security/admin-access/nginx-tls.conf")
+        config = d/"nginx.conf"
+        config.write_bytes(source.read_bytes());config.chmod(0o644)
         name="agn-tls-lab-"+secrets.token_hex(6)
         try:
             args=["run","-d","--name",name,"--label","agn.disposable.tls.lab=true","--pull","never",
                   "--user","101:101","--read-only","--cap-drop","ALL","--security-opt","no-new-privileges:true",
                   "--memory","128m","--cpus","0.5","--pids-limit","64","--tmpfs","/tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777","-p","127.0.0.1::8443"]
-            for src,dest in ((web,"/usr/share/nginx/html"),(ROOT/("security/admin-access/nginx-dashboard.conf" if dashboard else "security/admin-access/nginx-tls.conf"),"/etc/nginx/nginx.conf"),
+            for src,dest in ((web,"/usr/share/nginx/html"),(config,"/etc/nginx/nginx.conf"),
                              (users,"/run/agn-auth/users"),(d/"server.crt","/run/agn-tls/server.crt"),(d/"server.key","/run/agn-tls/server.key")):
                 args.extend(["--mount",f"type=bind,source={src},target={dest},readonly"])
             if dashboard:
@@ -143,6 +222,7 @@ def main():
                 assert get(port,ctx,"/private/operations-report.json","fixture:"+password,"POST")[0] in (403,405)
                 assert get(port,ctx,"/infra/operations-auto.html","fixture:"+password)[0]==200
                 print("PASS: exact authenticated report route, no-store, no writes or adjacent files",flush=True)
+                dashboard_handoff(name,port,ctx,"fixture:"+password,config,web,feed)
             browser(d,port,password,dashboard)
             print("PASS: isolated TLS administrator browser candidate, no active deployment",flush=True)
         finally:
